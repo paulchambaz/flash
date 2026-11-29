@@ -3,198 +3,133 @@ package main
 import (
 	"math"
 	"testing"
-	"time"
 )
 
-var testPace = 7 * 24 * time.Hour
+func near(a, b, eps float64) bool { return math.Abs(a-b) <= eps }
 
-func TestScheduleFirstReview(t *testing.T) {
-	now := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
-	state := CardState{}
-
-	t.Run("correct high acc reshown", func(t *testing.T) {
-		sr := schedule(state, nil, true, 1.0, testPace, now)
-		if !sr.reshowInSession {
-			t.Errorf("want reshown, got interval %v", sr.nextDue.Sub(now))
+func TestRetrievability(t *testing.T) {
+	for _, s := range []float64{0.5, 1, 10, 100} {
+		if r := retrievability(0, s); !near(r, 1, 1e-12) {
+			t.Errorf("R(0, %v) = %v, want 1", s, r)
 		}
-	})
-
-	t.Run("incorrect reshown", func(t *testing.T) {
-		sr := schedule(state, nil, false, 0.0, testPace, now)
-		if !sr.reshowInSession {
-			t.Error("want reshown for wrong answer")
+		if r := retrievability(s, s); !near(r, 0.9, 1e-9) {
+			t.Errorf("R(S, S) = %v, want 0.9 (S=%v)", r, s)
 		}
-	})
-
-	t.Run("stability at least hMinMinutes", func(t *testing.T) {
-		for _, acc := range []float64{0.0, 0.5, 1.0} {
-			for _, correct := range []bool{true, false} {
-				sr := schedule(state, nil, correct, acc, testPace, now)
-				if sr.stability < hMinMinutes {
-					t.Errorf("acc=%.1f correct=%v: stability %v < hMin", acc, correct, sr.stability)
-				}
-			}
-		}
-	})
-
-	t.Run("higher accuracy longer interval", func(t *testing.T) {
-		sr0 := schedule(state, nil, true, 0.0, testPace, now)
-		sr1 := schedule(state, nil, true, 1.0, testPace, now)
-		if sr0.stability >= sr1.stability {
-			t.Errorf("acc=0 stability %v >= acc=1 stability %v", sr0.stability, sr1.stability)
-		}
-	})
-}
-
-func TestScheduleGrowth(t *testing.T) {
-	now := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
-	state := CardState{}
-
-	t.Run("more correct history grows stability", func(t *testing.T) {
-		sr0 := schedule(state, nil, true, 0.9, testPace, now)
-
-		history := []reviewPoint{
-			{dtMinutes: 0, correct: true, accuracy: 0.9},
-			{dtMinutes: 30, correct: true, accuracy: 0.9},
-		}
-		sr2 := schedule(state, history, true, 0.9, testPace, now)
-		if sr2.stability <= sr0.stability {
-			t.Errorf("richer history didn't grow stability: %v <= %v", sr2.stability, sr0.stability)
-		}
-	})
-
-	t.Run("wrong answer gives lower stability than correct", func(t *testing.T) {
-		history := []reviewPoint{
-			{dtMinutes: 0, correct: true, accuracy: 0.9},
-			{dtMinutes: 60, correct: true, accuracy: 0.9},
-		}
-		srCorrect := schedule(state, history, true, 0.9, testPace, now)
-		srWrong := schedule(state, history, false, 0.0, testPace, now)
-		if srWrong.stability >= srCorrect.stability {
-			t.Errorf("wrong stability %v >= correct %v", srWrong.stability, srCorrect.stability)
-		}
-	})
-
-	t.Run("stability capped at pace", func(t *testing.T) {
-		var history []reviewPoint
-		for i := range 20 {
-			history = append(history, reviewPoint{
-				dtMinutes: float64(i * 1440),
-				correct:   true,
-				accuracy:  1.0,
-			})
-		}
-		sr := schedule(state, history, true, 1.0, testPace, now)
-		if sr.stability > testPace.Minutes()+1 {
-			t.Errorf("stability %v exceeds pace %v min", sr.stability, testPace.Minutes())
-		}
-	})
-
-	t.Run("larger pace scales intervals up", func(t *testing.T) {
-		smallPace := 7 * 24 * time.Hour
-		largePace := 30 * 24 * time.Hour
-		sr1 := schedule(state, nil, true, 0.9, smallPace, now)
-		sr2 := schedule(state, nil, true, 0.9, largePace, now)
-		if sr2.stability <= sr1.stability {
-			t.Errorf("larger pace should give larger interval: %v <= %v", sr2.stability, sr1.stability)
-		}
-	})
-
-	t.Run("acc=0.7 correct progresses monotonically", func(t *testing.T) {
-		var history []reviewPoint
-		prev := 0.0
-		for i := range 6 {
-			sr := schedule(state, history, true, 0.7, testPace, now)
-			if sr.stability < prev {
-				t.Errorf("rep %d: stability decreased: %v < %v", i, sr.stability, prev)
-			}
-			prev = sr.stability
-			history = append(history, reviewPoint{dtMinutes: sr.stability, correct: true, accuracy: 0.7})
-		}
-	})
-}
-
-func TestScheduleReshowFlag(t *testing.T) {
-	now := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
-	state := CardState{}
-
-	t.Run("reshowInSession matches interval <= reshowWindow", func(t *testing.T) {
-		for _, acc := range []float64{0.0, 0.5, 1.0} {
-			for _, correct := range []bool{true, false} {
-				sr := schedule(state, nil, correct, acc, testPace, now)
-				interval := sr.nextDue.Sub(now)
-				wantReshow := interval <= reshowWindow
-				if sr.reshowInSession != wantReshow {
-					t.Errorf("acc=%.1f correct=%v: reshowInSession=%v but interval=%v",
-						acc, correct, sr.reshowInSession, interval)
-				}
-			}
-		}
-	})
-
-	t.Run("many correct reviews not reshown", func(t *testing.T) {
-		var history []reviewPoint
-		for i := range 10 {
-			history = append(history, reviewPoint{
-				dtMinutes: float64(i * 120),
-				correct:   true,
-				accuracy:  0.9,
-			})
-		}
-		sr := schedule(state, history, true, 0.9, testPace, now)
-		if sr.reshowInSession {
-			t.Errorf("expected not reshown after many correct reviews, interval=%v", sr.nextDue.Sub(now))
-		}
-	})
-}
-
-func TestScheduleBounds(t *testing.T) {
-	now := time.Now()
-	state := CardState{}
-	histories := [][]reviewPoint{
-		nil,
-		{{dtMinutes: 0, correct: true, accuracy: 0.9}},
-		{
-			{dtMinutes: 0, correct: true, accuracy: 0.9},
-			{dtMinutes: 60, correct: true, accuracy: 0.8},
-			{dtMinutes: 120, correct: false, accuracy: 0.3},
-		},
 	}
-	for _, h := range histories {
-		for _, acc := range []float64{0.0, 0.5, 1.0} {
-			for _, correct := range []bool{true, false} {
-				sr := schedule(state, h, correct, acc, testPace, now)
-				if sr.stability < hMinMinutes {
-					t.Errorf("stability %v < hMin", sr.stability)
-				}
-				if sr.stability > testPace.Minutes()+1 {
-					t.Errorf("stability %v > pace", sr.stability)
-				}
-				if sr.nextDue.Before(now) {
-					t.Error("nextDue in the past")
-				}
+	prev := 1.0
+	for d := 1.0; d < 100; d *= 2 {
+		r := retrievability(d, 5)
+		if r >= prev {
+			t.Errorf("R not decreasing at t=%v: %v >= %v", d, r, prev)
+		}
+		prev = r
+	}
+}
+
+func TestIntervalDays(t *testing.T) {
+	if i := intervalDays(10, 0.9, 0, 1e9); !near(i, 10, 1e-9) {
+		t.Errorf("interval at r=0.9 = %v, want S=10", i)
+	}
+	if lo, hi := intervalDays(10, 0.95, 0, 1e9), intervalDays(10, 0.85, 0, 1e9); !(lo < 10 && hi > 10) {
+		t.Errorf("higher retention should shorten intervals: r=.95 → %v, r=.85 → %v", lo, hi)
+	}
+	if i := intervalDays(1000, 0.9, 0, 90); i != 90 {
+		t.Errorf("interval cap: got %v, want 90", i)
+	}
+	if i := intervalDays(0.001, 0.9, 0.5, 90); i != 0.5 {
+		t.Errorf("interval floor: got %v, want 0.5", i)
+	}
+}
+
+func TestStabilityAfterRecall(t *testing.T) {
+	s, d := 5.0, 5.0
+	good := stabilityAfterRecall(s, d, 0.9, gradeGood)
+	if good <= s {
+		t.Errorf("recall should grow stability: %v <= %v", good, s)
+	}
+	if hard := stabilityAfterRecall(s, d, 0.9, gradeHard); hard >= good {
+		t.Errorf("hard %v should grow less than good %v", hard, good)
+	}
+	// Spacing effect: recalling a nearly forgotten card helps more.
+	if late := stabilityAfterRecall(s, d, 0.6, gradeGood); late <= good {
+		t.Errorf("recall at R=0.6 (%v) should beat R=0.9 (%v)", late, good)
+	}
+	// Harder cards consolidate slower.
+	if hardCard := stabilityAfterRecall(s, 9, 0.9, gradeGood); hardCard >= good {
+		t.Errorf("D=9 growth %v should be below D=5 growth %v", hardCard, good)
+	}
+}
+
+func TestStabilityShortTerm(t *testing.T) {
+	for _, s := range []float64{0.3, 1, 10, 80} {
+		good := stabilityShortTerm(s, gradeGood)
+		if good < s || good > s*1.15 {
+			t.Errorf("same-day Good S=%v → %v, want small or no gain", s, good)
+		}
+		if again := stabilityShortTerm(s, gradeAgain); again >= s {
+			t.Errorf("same-day Again S=%v → %v, want a cut", s, again)
+		}
+	}
+}
+
+func TestStabilityAfterLapse(t *testing.T) {
+	for _, s := range []float64{0.5, 3, 30, 300} {
+		got := stabilityAfterLapse(s, 5, 0.7)
+		if got >= s || got < minStability {
+			t.Errorf("lapse S=%v → %v, want in [%v, S)", s, got, minStability)
+		}
+	}
+}
+
+func TestNextDifficulty(t *testing.T) {
+	d := 5.0
+	if again := nextDifficulty(d, gradeAgain); again <= d {
+		t.Errorf("Again should raise D: %v", again)
+	}
+	if hard := nextDifficulty(d, gradeHard); hard <= d {
+		t.Errorf("Hard should raise D: %v", hard)
+	}
+	if good := nextDifficulty(d, gradeGood); !near(good, d, 0.05) {
+		t.Errorf("Good should keep D ≈ %v, got %v", d, good)
+	}
+	for _, g := range []grade{gradeAgain, gradeHard, gradeGood, gradeEasy} {
+		for _, d := range []float64{1, 10} {
+			if n := nextDifficulty(d, g); n < minDiff || n > maxDiff {
+				t.Errorf("D out of bounds: %v", n)
 			}
 		}
 	}
 }
 
-func TestReviewSignal(t *testing.T) {
+func TestGradeOf(t *testing.T) {
 	cases := []struct {
-		correct  bool
-		accuracy float64
-		want     float64
+		correct bool
+		acc     float64
+		want    grade
 	}{
-		{true, 1.0, 1.0},
-		{true, 0.5, 0.5},
-		{true, 0.0, 0.0},
-		{false, 0.0, -1.0},
-		{false, 0.5, -0.5},
-		{false, 1.0, 0.0},
+		{false, 0.9, gradeAgain},
+		{true, 0.7, gradeHard},
+		{true, 0.84, gradeHard},
+		{true, 0.85, gradeGood},
+		{true, 1.0, gradeGood},
 	}
 	for _, c := range cases {
-		got := reviewSignal(reviewPoint{correct: c.correct, accuracy: c.accuracy})
-		if math.Abs(got-c.want) > 1e-9 {
-			t.Errorf("correct=%v acc=%v: got %v, want %v", c.correct, c.accuracy, got, c.want)
+		if got := gradeOf(c.correct, c.acc); got != c.want {
+			t.Errorf("gradeOf(%v, %v) = %v, want %v", c.correct, c.acc, got, c.want)
 		}
+	}
+}
+
+func TestGraduationState(t *testing.T) {
+	s0, d0 := graduationState(0, 5)
+	if s0 != 1 || d0 != 5 {
+		t.Errorf("0 fails: S=%v D=%v, want 1 day and deck difficulty", s0, d0)
+	}
+	s3, d3 := graduationState(3, 5)
+	if s3 >= s0 || d3 <= d0 {
+		t.Errorf("more fails should mean lower S and higher D: S=%v D=%v", s3, d3)
+	}
+	if _, d := graduationState(50, 5); d != maxDiff {
+		t.Errorf("D should be clamped to %v, got %v", maxDiff, d)
 	}
 }

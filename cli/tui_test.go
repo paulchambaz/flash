@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/charmbracelet/lipgloss"
 	"strings"
 	"testing"
 	"time"
@@ -129,5 +130,143 @@ func TestWrapLineEmpty(t *testing.T) {
 	got := wrapLine("", 40)
 	if got != "" {
 		t.Errorf("wrapLine empty = %q, want %q", got, "")
+	}
+}
+
+func renderModel(w, h int, state uiState) model {
+	card := &CardState{ID: 1, Concept: "Photosynthesis", Reference: "Plants turn **light** into **sugar** using chlorophyll, water and carbon dioxide, releasing oxygen as a by-product."}
+	m := newModel("bio", nextCard{Card: card, Counts: sessionCounts{New: 3, Learning: 4, Due: 12}}, &evaluator{}, nil)
+	m.width, m.height = w, h
+	m.textarea.SetWidth(m.column() - 4)
+	m.textarea.SetHeight(m.wantInput())
+	m.state = state
+	if state == stateResult {
+		m.result = &evalResult{correct: true, accuracy: 0.9}
+		m.sched = &schedResult{nextDue: time.Now().Add(48 * time.Hour)}
+	}
+	return m
+}
+
+func TestColumnBounds(t *testing.T) {
+	for _, c := range []struct{ w, want int }{{200, maxColumn}, {80, 72}, {60, 56}, {44, 40}, {30, 30}} {
+		if got := renderModel(c.w, 24, stateQuestion).column(); got != c.want {
+			t.Errorf("column(width=%d) = %d, want %d", c.w, got, c.want)
+		}
+	}
+}
+
+func TestViewFitsTerminal(t *testing.T) {
+	for _, size := range [][2]int{{80, 24}, {120, 40}, {50, 20}} {
+		for _, st := range []uiState{stateQuestion, stateEvaluating, stateResult} {
+			m := renderModel(size[0], size[1], st)
+			out := m.View()
+			if w := lipgloss.Width(out); w > size[0] {
+				t.Errorf("%dx%d state %d: width %d overflows", size[0], size[1], st, w)
+			}
+			if h := lipgloss.Height(out); h > size[1] {
+				t.Errorf("%dx%d state %d: height %d overflows", size[0], size[1], st, h)
+			}
+			if !strings.Contains(out, "Photosynthesis") {
+				t.Errorf("%dx%d state %d: concept missing", size[0], size[1], st)
+			}
+		}
+	}
+}
+
+func TestResultShowsVerdictBeforeReference(t *testing.T) {
+	out := renderModel(100, 40, stateResult).View()
+	v, r := strings.Index(out, "CORRECT"), strings.Index(out, "chlorophyll")
+	if v < 0 || r < 0 || v > r {
+		t.Errorf("verdict at %d should come before reference at %d", v, r)
+	}
+	if !strings.Contains(out, "next review in") {
+		t.Error("next review date missing")
+	}
+}
+
+func TestEarlyReviewNotice(t *testing.T) {
+	m := renderModel(100, 40, stateQuestion)
+	m.cur.Source = sourceEarly
+	if !strings.Contains(m.View(), "early review") {
+		t.Error("early review notice missing")
+	}
+}
+
+func TestInputGrowsWithText(t *testing.T) {
+	m := renderModel(80, 40, stateQuestion)
+	empty := m.wantInput()
+	m.textarea.SetValue(strings.Repeat("word ", 80))
+	if grown := m.wantInput(); grown <= empty || grown > m.maxInput() {
+		t.Errorf("height %d -> %d, want growth within [%d, %d]", empty, grown, empty, m.maxInput())
+	}
+	m.textarea.SetValue(strings.Repeat("line\n", 30))
+	if m.wantInput() != m.maxInput() {
+		t.Errorf("long answer should cap at %d, got %d", m.maxInput(), m.wantInput())
+	}
+}
+
+func TestResultShowsYourAnswerBeforeReference(t *testing.T) {
+	m := renderModel(100, 40, stateResult)
+	m.textarea.SetValue("light makes sugar")
+	out := m.View()
+	y, r := strings.Index(out, "You"), strings.Index(out, "Reference")
+	if y < 0 || r < 0 || y > r || !strings.Contains(out, "light makes sugar") {
+		t.Errorf("want You (%d) before Reference (%d) with the answer shown", y, r)
+	}
+}
+
+func TestMissedBadge(t *testing.T) {
+	m := renderModel(100, 40, stateResult)
+	m.result.correct = false
+	m.sched = &schedResult{inSession: true}
+	out := m.View()
+	if !strings.Contains(out, "MISSED") || !strings.Contains(out, "again in ~2 cards") {
+		t.Errorf("missing badge or retry note:\n%s", out)
+	}
+}
+
+func TestStage(t *testing.T) {
+	cases := []struct {
+		c    CardState
+		want string
+	}{
+		{CardState{Phase: phaseNew}, "new"},
+		{CardState{Phase: phaseLearning, Step: 1}, "learning [#--]"},
+		{CardState{Phase: phaseLearning, Step: 2}, "learning [##-]"},
+		{CardState{Phase: phaseRelearning, Step: 1}, "relearning [#--]"},
+		{CardState{Phase: phaseReview}, "review"},
+	}
+	for _, c := range cases {
+		if got := stage(c.c, 3); got != c.want {
+			t.Errorf("stage(%+v) = %q, want %q", c.c, got, c.want)
+		}
+	}
+}
+
+func TestHeaderShowsWorkingSet(t *testing.T) {
+	m := renderModel(100, 40, stateQuestion)
+	m.cur.Counts.Working, m.cur.Counts.WorkingMax = 3, 4
+	if !strings.Contains(m.View(), "working 3/4") {
+		t.Error("working set missing from header")
+	}
+}
+
+func TestFormatInterval(t *testing.T) {
+	cases := map[float64]string{0.0007: "1 min", 0.007: "10 min", 0.25: "6 h", 1: "1 day", 3: "3 days", 90: "3 months"}
+	for d, want := range cases {
+		if got := formatInterval(d); got != want {
+			t.Errorf("formatInterval(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestViewIsASCIIOutsideBorder(t *testing.T) {
+	for _, st := range []uiState{stateQuestion, stateEvaluating, stateResult} {
+		out := ansiEscRe.ReplaceAllString(renderModel(80, 24, st).View(), "")
+		for _, r := range out {
+			if r > 127 && !(r >= 0x2500 && r <= 0x257F) {
+				t.Errorf("state %d: non-ASCII %q in view", st, r)
+			}
+		}
 	}
 }

@@ -17,7 +17,6 @@ func newTestRemoteStore(t *testing.T, srv *httptest.Server) *remoteStore {
 		baseURL: srv.URL,
 		deck:    "testdeck",
 		token:   testToken,
-		step:    24 * time.Hour,
 		client:  srv.Client(),
 	}
 }
@@ -26,38 +25,43 @@ func TestRemoteStoreBearerToken(t *testing.T) {
 	var gotAuth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		json.NewEncoder(w).Encode([]CardState{})
+		json.NewEncoder(w).Encode(nextCard{})
 	}))
 	defer srv.Close()
 
 	rs := newTestRemoteStore(t, srv)
-	rs.dueCards("testdeck")
+	rs.next("testdeck")
 
 	if gotAuth != "Bearer "+testToken {
 		t.Errorf("Authorization = %q, want %q", gotAuth, "Bearer "+testToken)
 	}
 }
 
-func TestRemoteStoreDueCards(t *testing.T) {
-	now := time.Now().UTC().Truncate(time.Second)
+func TestRemoteStoreNext(t *testing.T) {
+	var gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode([]CardState{
-			{ID: 1, Deck: "testdeck", Concept: "Q1", Reference: "R1"},
-			{ID: 2, Deck: "testdeck", Concept: "Q2", Reference: "R2", DueDate: &now},
+		gotPath = r.URL.Path
+		json.NewEncoder(w).Encode(nextCard{
+			Card:   &CardState{ID: 1, Deck: "testdeck", Concept: "Q1", Reference: "R1"},
+			Source: sourceNew,
+			Counts: sessionCounts{New: 3, Learning: 1, Due: 2},
 		})
 	}))
 	defer srv.Close()
 
 	rs := newTestRemoteStore(t, srv)
-	cards, err := rs.dueCards("testdeck")
+	n, err := rs.next("testdeck")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cards) != 2 {
-		t.Fatalf("len(cards) = %d, want 2", len(cards))
+	if gotPath != "/decks/testdeck/next" {
+		t.Errorf("path = %q", gotPath)
 	}
-	if cards[0].Concept != "Q1" {
-		t.Errorf("cards[0].Concept = %q", cards[0].Concept)
+	if n.Card == nil || n.Card.Concept != "Q1" {
+		t.Fatalf("card = %+v", n.Card)
+	}
+	if n.Source != sourceNew || n.Counts.New != 3 || n.Counts.Due != 2 {
+		t.Errorf("next = %+v", n)
 	}
 }
 
@@ -84,8 +88,9 @@ func TestRemoteStoreSubmitReview(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&gotBody)
 		json.NewEncoder(w).Encode(reviewResponse{
+			Phase:        "review",
 			Stability:    3.5,
-			Difficulty:   0.28,
+			Difficulty:   5,
 			IntervalDays: 3.0,
 			NextDue:      nextDue,
 		})
@@ -106,6 +111,9 @@ func TestRemoteStoreSubmitReview(t *testing.T) {
 	}
 	if sr.intervalDays != 3.0 {
 		t.Errorf("intervalDays = %v, want 3.0", sr.intervalDays)
+	}
+	if sr.phase != phaseReview || sr.inSession {
+		t.Errorf("phase = %v inSession = %v, want review, false", sr.phase, sr.inSession)
 	}
 }
 
@@ -159,7 +167,7 @@ func TestRemoteStoreError401(t *testing.T) {
 	defer srv.Close()
 
 	rs := newTestRemoteStore(t, srv)
-	_, err := rs.dueCards("testdeck")
+	_, err := rs.next("testdeck")
 	if err == nil {
 		t.Error("expected error on 401")
 	}

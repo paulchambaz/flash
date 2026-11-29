@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import xyz.chambaz.flash.model.CardState
 import xyz.chambaz.flash.model.EvaluateResult
+import xyz.chambaz.flash.model.NextCard
 import java.time.Duration
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -24,10 +25,8 @@ enum class StudyState { Question, Evaluating, Result }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudyScreen(
-    deckName: String,
-    cards: List<CardState>,
-    cardIndex: Int,
-    deckTotal: Int,
+    next: NextCard?,
+    questionKey: Int,
     state: StudyState,
     result: EvaluateResult?,
     error: String?,
@@ -39,10 +38,12 @@ fun StudyScreen(
 ) {
     BackHandler { onBack() }
 
-    val card = cards.getOrNull(cardIndex)
-    val remaining = when (state) {
-        StudyState.Result -> cards.size - cardIndex - 1
-        else -> cards.size - cardIndex
+    val card = next?.card
+    val counts = next?.counts
+    val title = when {
+        counts == null -> ""
+        next?.isEarlyReview == true -> "All caught up — early review"
+        else -> "${counts.new} new · ${counts.learning} learning · ${counts.due} due"
     }
 
     Scaffold(
@@ -51,7 +52,7 @@ fun StudyScreen(
             TopAppBar(
                 title = {
                     Text(
-                        "$remaining / $deckTotal",
+                        title,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -74,7 +75,15 @@ fun StudyScreen(
                 .padding(padding)
                 .padding(horizontal = 20.dp),
         ) {
-            if (card == null) return@Column
+            if (card == null) {
+                if (error != null) {
+                    Spacer(Modifier.height(32.dp))
+                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onContinue, modifier = Modifier.fillMaxWidth()) { Text("Retry") }
+                }
+                return@Column
+            }
 
             Spacer(Modifier.height(32.dp))
             Text(
@@ -87,7 +96,7 @@ fun StudyScreen(
             Spacer(Modifier.height(40.dp))
 
             when (state) {
-                StudyState.Question -> key(cardIndex) { QuestionContent(onSubmit = onSubmit) }
+                StudyState.Question -> key(questionKey) { QuestionContent(onSubmit = onSubmit) }
                 StudyState.Evaluating -> EvaluatingContent()
                 StudyState.Result -> ResultContent(
                     card = card,

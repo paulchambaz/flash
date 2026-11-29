@@ -120,3 +120,41 @@ func TestParseDeckEmpty(t *testing.T) {
 		t.Errorf("len(cards) = %d, want 0", len(cards))
 	}
 }
+
+func TestParseDeckFrontMatter(t *testing.T) {
+	path := writeTempDeck(t, "---\nretention: 0.85\n# comment\nworking_set: 3\n---\n\nQ1\nA1\n\nQ2\nA2\n")
+	cards, settings, err := parseDeckFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cards) != 2 || cards[0].Concept != "Q1" {
+		t.Errorf("cards = %+v", cards)
+	}
+	if settings["retention"] != "0.85" || settings["working_set"] != "3" || len(settings) != 2 {
+		t.Errorf("settings = %v", settings)
+	}
+}
+
+func TestParseDeckFrontMatterErrors(t *testing.T) {
+	for name, content := range map[string]string{
+		"unknown key": "---\npace: 7d\n---\nQ\nA\n",
+		"bad value":   "---\nretention: high\n---\nQ\nA\n",
+		"no colon":    "---\nretention\n---\nQ\nA\n",
+		"not closed":  "---\nretention: 0.9\nQ\nA\n",
+	} {
+		if _, _, err := parseDeckFile(writeTempDeck(t, content)); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestParseDeckDashesInsideCard(t *testing.T) {
+	// "---" after the first card is plain content, not front matter.
+	cards, settings, err := parseDeckFile(writeTempDeck(t, "Q\nA\n---\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(settings) != 0 || len(cards) != 1 || cards[0].Reference != "A\n---" {
+		t.Errorf("cards = %+v settings = %v", cards, settings)
+	}
+}

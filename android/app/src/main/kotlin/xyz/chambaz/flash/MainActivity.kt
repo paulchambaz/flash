@@ -9,14 +9,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import xyz.chambaz.flash.api.FlashApi
-import xyz.chambaz.flash.model.CardState
 import xyz.chambaz.flash.model.DayActivity
 import xyz.chambaz.flash.model.DeckItem
 import xyz.chambaz.flash.model.EvaluateResult
+import xyz.chambaz.flash.model.NextCard
 import xyz.chambaz.flash.store.Store
 import xyz.chambaz.flash.ui.*
 
-enum class Screen { Login, Settings, DeckList, Study, Done, Stats }
+enum class Screen { Login, Settings, DeckList, Study, Stats }
 
 class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,14 +38,14 @@ class MainActivity : AppCompatActivity() {
                 var isRefreshing by remember { mutableStateOf(false) }
 
                 var studyDeck by remember { mutableStateOf("") }
-                var cards by remember { mutableStateOf<List<CardState>>(emptyList()) }
-                var cardIndex by remember { mutableIntStateOf(0) }
-                var deckTotal by remember { mutableIntStateOf(0) }
+                var current by remember { mutableStateOf<NextCard?>(null) }
+                // Bumped for every new question, so the answer field resets even
+                // when the same card comes back.
+                var questionKey by remember { mutableIntStateOf(0) }
                 var studyState by remember { mutableStateOf(StudyState.Question) }
                 var evalResult by remember { mutableStateOf<EvaluateResult?>(null) }
                 var evalError by remember { mutableStateOf<String?>(null) }
                 var submittedAnswer by remember { mutableStateOf("") }
-                var reviewedCount by remember { mutableIntStateOf(0) }
 
                 var activity by remember { mutableStateOf<List<DayActivity>>(emptyList()) }
                 var isLoadingActivity by remember { mutableStateOf(false) }
@@ -78,41 +78,44 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                fun startStudy(deck: DeckItem) {
-                    scope.launch {
-                        studyDeck = deck.name
+                // The server decides what comes next; the session never runs dry,
+                // it continues with early reviews until the user leaves.
+                suspend fun loadNext(): Boolean {
+                    return try {
+                        val n = withContext(Dispatchers.IO) { api().next(studyDeck) }
+                        if (n.card == null) return false
+                        current = n
+                        questionKey++
                         studyState = StudyState.Question
                         evalResult = null
                         evalError = null
-                        reviewedCount = 0
-                        try {
-                            val a = api()
-                            val dueCards = withContext(Dispatchers.IO) { a.dueCards(deck.name) }
-                            val total = withContext(Dispatchers.IO) { a.deckTotal(deck.name) }
-                            cards = dueCards
-                            deckTotal = total
-                            cardIndex = 0
-                            screen = Screen.Study
-                        } catch (_: Exception) {}
+                        true
+                    } catch (e: Exception) {
+                        evalError = "Error: ${e.message}"
+                        studyState = StudyState.Result
+                        false
+                    }
+                }
+
+                fun startStudy(deck: DeckItem) {
+                    scope.launch {
+                        studyDeck = deck.name
+                        current = null
+                        if (loadNext()) screen = Screen.Study
                     }
                 }
 
                 fun submitAnswer(answer: String) {
-                    val card = cards.getOrNull(cardIndex) ?: return
+                    val card = current?.card ?: return
                     submittedAnswer = answer
                     studyState = StudyState.Evaluating
                     evalResult = null
                     evalError = null
                     scope.launch {
                         try {
-                            val result = withContext(Dispatchers.IO) {
-                                api().evaluate(studyDeck, card.id, answer, store.loadStep(), store.loadThreshold())
+                            evalResult = withContext(Dispatchers.IO) {
+                                api().evaluate(studyDeck, card.id, answer, store.loadThreshold())
                             }
-                            if (result.reshowInSession) {
-                                cards = cards + card
-                            }
-                            evalResult = result
-                            reviewedCount++
                         } catch (e: Exception) {
                             evalError = "Error: ${e.message}"
                         }
@@ -121,15 +124,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 fun continueStudy() {
-                    val next = cardIndex + 1
-                    if (next >= cards.size) {
-                        screen = Screen.Done
-                    } else {
-                        cardIndex = next
-                        studyState = StudyState.Question
-                        evalResult = null
-                        evalError = null
-                    }
+                    scope.launch { loadNext() }
                 }
 
                 when (screen) {
@@ -148,7 +143,6 @@ class MainActivity : AppCompatActivity() {
                         initialTheme = theme,
                         initialAccentIndex = accentIndex,
                         initialThreshold = store.loadThreshold(),
-                        initialStep = store.loadStep(),
                         onBack = { screen = Screen.DeckList },
                         onSave = { url, token ->
                             val testApi = FlashApi(url.trimEnd('/'), token)
@@ -159,7 +153,6 @@ class MainActivity : AppCompatActivity() {
                         onThemeChange = { t -> theme = t; store.saveTheme(t) },
                         onAccentChange = { i -> accentIndex = i; store.saveAccentIndex(i) },
                         onThresholdChange = { store.saveThreshold(it) },
-                        onStepChange = { store.saveStep(it) },
                     )
                     Screen.DeckList -> DeckListScreen(
                         decks = decks,
@@ -170,10 +163,8 @@ class MainActivity : AppCompatActivity() {
                         onSettings = { screen = Screen.Settings },
                     )
                     Screen.Study -> StudyScreen(
-                        deckName = studyDeck,
-                        cards = cards,
-                        cardIndex = cardIndex,
-                        deckTotal = deckTotal,
+                        next = current,
+                        questionKey = questionKey,
                         state = studyState,
                         result = evalResult,
                         error = evalError,
@@ -181,10 +172,6 @@ class MainActivity : AppCompatActivity() {
                         threshold = store.loadThreshold(),
                         onSubmit = { submitAnswer(it) },
                         onContinue = { continueStudy() },
-                        onBack = { screen = Screen.DeckList },
-                    )
-                    Screen.Done -> DoneScreen(
-                        reviewedCount = reviewedCount,
                         onBack = { screen = Screen.DeckList },
                     )
                     Screen.Stats -> StatsScreen(

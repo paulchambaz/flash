@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 func TestLoadConfigDefaults(t *testing.T) {
@@ -15,8 +14,8 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.Threshold == 0 {
 		t.Error("default Threshold should not be 0")
 	}
-	if cfg.Pace == 0 {
-		t.Error("default Pace should not be 0")
+	if cfg.Params != defaultParams() {
+		t.Errorf("default Params = %+v, want %+v", cfg.Params, defaultParams())
 	}
 	if cfg.ServePort == 0 {
 		t.Error("default ServePort should not be 0")
@@ -40,7 +39,8 @@ func TestLoadConfigEnvVars(t *testing.T) {
 	t.Setenv("FLASH_OLLAMA_PASS", "pass1")
 	t.Setenv("FLASH_OLLAMA_MODEL", "llama3")
 	t.Setenv("FLASH_DB", "/env/db.db")
-	t.Setenv("FLASH_PACE", "12h")
+	t.Setenv("FLASH_MAX_INTERVAL", "30d")
+	t.Setenv("FLASH_RETENTION", "0.85")
 	t.Setenv("FLASH_SERVE_PORT", "9999")
 	t.Setenv("FLASH_SERVE_TOKEN", "tok123")
 	t.Setenv("FLASH_REMOTE_PORT", "8443")
@@ -63,8 +63,11 @@ func TestLoadConfigEnvVars(t *testing.T) {
 	if cfg.DB != "/env/db.db" {
 		t.Errorf("DB = %q", cfg.DB)
 	}
-	if cfg.Pace != 12*time.Hour {
-		t.Errorf("Pace = %v, want 12h", cfg.Pace)
+	if cfg.Params.MaxIntervalDays != 30 {
+		t.Errorf("MaxIntervalDays = %v, want 30", cfg.Params.MaxIntervalDays)
+	}
+	if cfg.Params.Retention != 0.85 {
+		t.Errorf("Retention = %v, want 0.85", cfg.Params.Retention)
 	}
 	if cfg.ServePort != 9999 {
 		t.Errorf("ServePort = %d, want 9999", cfg.ServePort)
@@ -85,7 +88,8 @@ func TestLoadConfigEnvInvalidValues(t *testing.T) {
 
 	t.Setenv("FLASH_SERVE_PORT", "not-a-number")
 	t.Setenv("FLASH_REMOTE_PORT", "not-a-number")
-	t.Setenv("FLASH_PACE", "not-a-duration")
+	t.Setenv("FLASH_MAX_INTERVAL", "not-a-duration")
+	t.Setenv("FLASH_RETENTION", "2")
 
 	cfg := loadConfig("")
 	if cfg.ServePort != defaults.ServePort {
@@ -94,8 +98,8 @@ func TestLoadConfigEnvInvalidValues(t *testing.T) {
 	if cfg.RemotePort != defaults.RemotePort {
 		t.Errorf("invalid FLASH_REMOTE_PORT should keep default %d, got %d", defaults.RemotePort, cfg.RemotePort)
 	}
-	if cfg.Pace != defaults.Pace {
-		t.Errorf("invalid FLASH_PACE should keep default %v, got %v", defaults.Pace, cfg.Pace)
+	if cfg.Params != defaults.Params {
+		t.Errorf("invalid deck settings should keep defaults %+v, got %+v", defaults.Params, cfg.Params)
 	}
 }
 
@@ -110,7 +114,9 @@ func TestLoadConfigTOMLFile(t *testing.T) {
 	tomlContent := `
 ollama_url = "http://toml-ollama/api/chat"
 ollama_model = "toml-model"
-pace = "12h"
+max_interval = "30d"
+working_set = 6
+difficulty = "hard"
 serve_port = 7777
 remote_token = "toml-token"
 `
@@ -126,8 +132,8 @@ remote_token = "toml-token"
 	if cfg.Model != "toml-model" {
 		t.Errorf("Model = %q", cfg.Model)
 	}
-	if cfg.Pace != 12*time.Hour {
-		t.Errorf("Pace = %v, want 12h", cfg.Pace)
+	if cfg.Params.MaxIntervalDays != 30 || cfg.Params.WorkingSet != 6 || cfg.Params.Difficulty != 7 {
+		t.Errorf("Params = %+v, want max_interval 30d, working_set 6, difficulty 7", cfg.Params)
 	}
 	if cfg.ServePort != 7777 {
 		t.Errorf("ServePort = %d, want 7777", cfg.ServePort)
@@ -162,5 +168,26 @@ func TestLoadConfigEnvDBOverride(t *testing.T) {
 	cfg := loadConfig("deck.md")
 	if cfg.DB != "/env/db.db" {
 		t.Errorf("env FLASH_DB should override XDG fallback: DB = %q", cfg.DB)
+	}
+}
+
+func TestParamsSet(t *testing.T) {
+	p := defaultParams()
+	for _, kv := range [][2]string{{"retention", "0.8"}, {"working_set", "5"}, {"criterion", "2"}, {"max_interval", "6mo"}, {"difficulty", "easy"}} {
+		if err := p.set(kv[0], kv[1]); err != nil {
+			t.Fatalf("set %s=%s: %v", kv[0], kv[1], err)
+		}
+	}
+	want := params{Retention: 0.8, WorkingSet: 5, Criterion: 2, MaxIntervalDays: 180, Difficulty: 3}
+	if p != want {
+		t.Errorf("params = %+v, want %+v", p, want)
+	}
+	for _, kv := range [][2]string{{"retention", "0.5"}, {"working_set", "0"}, {"criterion", "9"}, {"max_interval", "2h"}, {"difficulty", "brutal"}, {"pace", "7d"}} {
+		if err := p.set(kv[0], kv[1]); err == nil {
+			t.Errorf("set %s=%s: expected an error", kv[0], kv[1])
+		}
+	}
+	if (params{}).withDefaults() != defaultParams() {
+		t.Error("zero params should fill with defaults")
 	}
 }

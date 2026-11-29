@@ -17,9 +17,8 @@ var clif struct {
 	ollamaUser  string
 	ollamaPass  string
 	model       string
-	threshold string
-	pace      string
-	serveHost string
+	threshold   string
+	serveHost   string
 	servePort   string
 	serveToken  string
 	serveData   string
@@ -37,7 +36,6 @@ func main() {
 		"ollama-pass":  &clif.ollamaPass,
 		"model":        &clif.model,
 		"threshold":    &clif.threshold,
-		"pace":         &clif.pace,
 		"serve-host":   &clif.serveHost,
 		"serve-port":   &clif.servePort,
 		"serve-token":  &clif.serveToken,
@@ -162,7 +160,7 @@ func runShowCmd(target string) {
 	if resolved, ok := cfg.Aliases[host]; ok {
 		host = resolved
 	}
-	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort, cfg.Pace)
+	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort)
 	info, err := rs.showDeck()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: show: %v\n", err)
@@ -188,7 +186,7 @@ func runRmCmd(target string) {
 	if resolved, ok := cfg.Aliases[host]; ok {
 		host = resolved
 	}
-	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort, cfg.Pace)
+	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort)
 	if err := rs.deleteDeck(); err != nil {
 		fmt.Fprintf(os.Stderr, "error: rm: %v\n", err)
 		os.Exit(1)
@@ -201,7 +199,7 @@ func runListCmd(host string) {
 	if resolved, ok := cfg.Aliases[host]; ok {
 		host = resolved
 	}
-	rs := newRemoteStore(host, "", cfg.RemoteToken, cfg.RemotePort, cfg.Pace)
+	rs := newRemoteStore(host, "", cfg.RemoteToken, cfg.RemotePort)
 	items, err := rs.listDecks()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: list: %v\n", err)
@@ -256,7 +254,7 @@ func runPushCmd(src, dest string) {
 	if resolved, ok := cfg.Aliases[host]; ok {
 		host = resolved
 	}
-	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort, cfg.Pace)
+	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort)
 	if err := rs.pushDeck(content); err != nil {
 		fmt.Fprintf(os.Stderr, "error: push: %v\n", err)
 		os.Exit(1)
@@ -271,7 +269,7 @@ func runResetCmd(arg string) {
 		if resolved, ok := cfg.Aliases[host]; ok {
 			host = resolved
 		}
-		rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort, cfg.Pace)
+		rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort)
 		if err := rs.resetDeck(); err != nil {
 			fmt.Fprintf(os.Stderr, "error: reset: %v\n", err)
 			os.Exit(1)
@@ -279,7 +277,7 @@ func runResetCmd(arg string) {
 		fmt.Printf("Reset %s on %s.\n", deckName, host)
 	} else {
 		cfg := loadConfig(arg)
-		db, err := openDB(cfg.DB, cfg.Pace)
+		db, err := openDB(cfg.DB, cfg.Params)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
@@ -304,7 +302,7 @@ func runStudyCmd(arg string) {
 }
 
 func runLocalStudy(deckPath, deckName string) {
-	cards, err := parseDeck(deckPath)
+	cards, settings, err := parseDeckFile(deckPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -316,7 +314,7 @@ func runLocalStudy(deckPath, deckName string) {
 
 	cfg := loadConfig(deckPath)
 
-	database, err := openDB(cfg.DB, cfg.Pace)
+	database, err := openDB(cfg.DB, cfg.Params)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -327,26 +325,12 @@ func runLocalStudy(deckPath, deckName string) {
 		fmt.Fprintf(os.Stderr, "error: sync cards: %v\n", err)
 		os.Exit(1)
 	}
-
-	due, err := database.dueCards(deckName)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: due cards: %v\n", err)
-		os.Exit(1)
-	}
-	if len(due) == 0 {
-		fmt.Println("No cards due today.")
-		return
-	}
-
-	total, err := database.deckTotal(deckName)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: deck total: %v\n", err)
+	if err := database.saveSettings(deckName, settings); err != nil {
+		fmt.Fprintf(os.Stderr, "error: deck settings: %v\n", err)
 		os.Exit(1)
 	}
 
-	ev := newEvaluator(evalConfigFrom(cfg))
-	m := newModel(deckName, due, total, ev, database)
-	runTUI(m)
+	startStudy(cfg, deckName, database)
 }
 
 func runRemoteStudy(host, deckName string) {
@@ -359,27 +343,24 @@ func runRemoteStudy(host, deckName string) {
 		os.Exit(1)
 	}
 
-	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort, cfg.Pace)
+	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort)
+	startStudy(cfg, deckName, rs)
+}
 
-	due, err := rs.dueCards(deckName)
+// startStudy opens the TUI on the first card. A session never runs dry: once
+// everything due is done it continues with early reviews until the user quits.
+func startStudy(cfg appConfig, deckName string, st store) {
+	first, err := st.next(deckName)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: due cards: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: next card: %v\n", err)
 		os.Exit(1)
 	}
-	if len(due) == 0 {
-		fmt.Println("No cards due today.")
+	if first.Card == nil {
+		fmt.Println("Deck is empty.")
 		return
 	}
-
-	total, err := rs.deckTotal(deckName)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: deck total: %v\n", err)
-		os.Exit(1)
-	}
-
 	ev := newEvaluator(evalConfigFrom(cfg))
-	m := newModel(deckName, due, total, ev, rs)
-	runTUI(m)
+	runTUI(newModel(deckName, first, ev, st))
 }
 
 func runTUI(m model) {
@@ -415,7 +396,7 @@ func runPullCmd(src, dest string) {
 	if resolved, ok := cfg.Aliases[host]; ok {
 		host = resolved
 	}
-	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort, cfg.Pace)
+	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort)
 	content, err := rs.pullDeck()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: pull: %v\n", err)
@@ -440,7 +421,7 @@ func runStatsCmd(arg string) {
 
 func runLocalStats(deckPath, deckName string) {
 	cfg := loadConfig(deckPath)
-	db, err := openDB(cfg.DB, cfg.Pace)
+	db, err := openDB(cfg.DB, cfg.Params)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -454,7 +435,7 @@ func runRemoteStats(host, deckName string) {
 	if resolved, ok := cfg.Aliases[host]; ok {
 		host = resolved
 	}
-	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort, cfg.Pace)
+	rs := newRemoteStore(host, deckName, cfg.RemoteToken, cfg.RemotePort)
 	if deckName == "" {
 		activity, err := rs.activity()
 		if err != nil {
@@ -494,16 +475,17 @@ func printDeckStats(deckName string, s DeckStats) {
 	fmt.Printf("deck:          %s\n", deckName)
 	fmt.Printf("total:         %d\n", s.Total)
 	fmt.Printf("new:           %d\n", s.New)
-	fmt.Printf("due today:     %d\n", s.Due)
+	fmt.Printf("learning:      %d\n", s.Learning)
+	fmt.Printf("due now:       %d\n", s.Due)
 	if s.ReviewCount > 0 {
 		fmt.Printf("success rate:  %.0f%%  (%d last reviews)\n", s.SuccessRate*100, s.ReviewCount)
 	} else {
-		fmt.Printf("success rate:  —\n")
+		fmt.Printf("success rate:  -\n")
 	}
 	if s.AvgStability > 0 {
 		fmt.Printf("avg stability: %.1f days\n", s.AvgStability)
 	} else {
-		fmt.Printf("avg stability: —\n")
+		fmt.Printf("avg stability: -\n")
 	}
 	if s.LastReview != nil {
 		fmt.Printf("last review:   %s\n", s.LastReview.Local().Format("2006-01-02 15:04"))
@@ -531,7 +513,6 @@ Flags:
   -ollama-pass <str>    HTTP basic auth password
   -model <name>         model name (default: qwen3:4b-...)
   -threshold <0-1>      keyword match threshold (default: 0.7)
-  -pace <duration>      maximum review interval (default: 7d)
   -db <path>            SQLite path (default: ~/.local/share/flash/<deck>.db)
   -serve-host <addr>    bind address (default: 0.0.0.0)
   -serve-port <int>     listen port (default: 8765)
@@ -540,5 +521,12 @@ Flags:
   -remote-port <int>    remote port (default: 443)
   -remote-token <str>   remote auth token
   -config <path>        config file (default: flash.cfg)
+
+Deck settings (flash.cfg defaults, or a front matter at the top of the deck):
+  retention     target recall probability when a card comes back (0.90)
+  working_set   new cards learned at the same time (4)
+  criterion     spaced successes to validate a new card (3)
+  max_interval  longest review interval (90d)
+  difficulty    prior deck difficulty: easy, medium, hard (medium)
 `)
 }

@@ -12,15 +12,29 @@ type Card struct {
 	Reference string
 }
 
+// parseDeck returns the cards of a deck, ignoring its front matter.
 func parseDeck(path string) ([]Card, error) {
+	cards, _, err := parseDeckFile(path)
+	return cards, err
+}
+
+// parseDeckFile parses a deck: an optional front matter with per-deck settings,
+// then cards separated by blank lines (first line = concept, rest = reference).
+//
+//	---
+//	retention: 0.9
+//	working_set: 4
+//	---
+func parseDeckFile(path string) ([]Card, map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("open %s: %w", path, err)
+		return nil, nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
 
 	var cards []Card
 	var block []string
+	settings := map[string]string{}
 
 	flush := func() {
 		if len(block) >= 2 {
@@ -34,15 +48,52 @@ func parseDeck(path string) ([]Card, error) {
 	}
 
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 1<<20)
+	lineNo := 0
+	inFront, seenContent := false, false
 	for scanner.Scan() {
 		line := scanner.Text()
-		if strings.TrimSpace(line) == "" {
+		lineNo++
+		trimmed := strings.TrimSpace(line)
+
+		if !seenContent && !inFront && trimmed == "---" {
+			inFront = true
+			seenContent = true
+			continue
+		}
+		if inFront {
+			if trimmed == "---" {
+				inFront = false
+				continue
+			}
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			key, value, ok := strings.Cut(trimmed, ":")
+			if !ok {
+				return nil, nil, fmt.Errorf("%s:%d: front matter: want \"key: value\", got %q", path, lineNo, trimmed)
+			}
+			settings[strings.ToLower(strings.TrimSpace(key))] = strings.TrimSpace(value)
+			continue
+		}
+
+		if trimmed == "" {
 			flush()
 		} else {
+			seenContent = true
 			block = append(block, line)
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return nil, nil, err
+	}
+	if inFront {
+		return nil, nil, fmt.Errorf("%s: front matter not closed by ---", path)
+	}
 	flush()
 
-	return cards, scanner.Err()
+	if _, err := defaultParams().apply(settings); err != nil {
+		return nil, nil, fmt.Errorf("%s: front matter: %w", path, err)
+	}
+	return cards, settings, nil
 }

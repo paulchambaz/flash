@@ -2,13 +2,14 @@ package main
 
 import (
 	"database/sql"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
 func newTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := openDB(":memory:", 24*time.Hour)
+	db, err := openDB(":memory:", defaultParams())
 	if err != nil {
 		t.Fatalf("openDB: %v", err)
 	}
@@ -308,5 +309,135 @@ func TestGetCardRoundtrip(t *testing.T) {
 	}
 	if card.Reps != 0 {
 		t.Errorf("Reps = %d, want 0", card.Reps)
+	}
+}
+
+func TestSubmitReviewAdvancesTurnAndPhase(t *testing.T) {
+	db := newTestDB(t)
+	if err := db.syncCards("deck", []Card{{Concept: "A", Reference: "Ref A"}, {Concept: "B", Reference: "Ref B"}}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := db.next("deck")
+	if err != nil || n.Card == nil {
+		t.Fatalf("next: %v %+v", err, n)
+	}
+	if n.Source != sourceNew || n.Card.Concept != "A" {
+		t.Errorf("first card = %q (%s), want A (new)", n.Card.Concept, n.Source)
+	}
+	sr, err := db.submitReview(n.Card.ID, false, 0.2, 0.2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sr.phase != phaseLearning || !sr.inSession {
+		t.Errorf("failed new card: phase %v inSession %v", sr.phase, sr.inSession)
+	}
+	turn, _ := db.deckTurn("deck")
+	if turn != 1 {
+		t.Errorf("turn = %d, want 1", turn)
+	}
+	card, _ := db.getCard(n.Card.ID)
+	if card.Fails != 1 || card.LastTurn != 1 || card.Phase != phaseLearning {
+		t.Errorf("card after failure = %+v", card)
+	}
+	// The failed card waits for other cards: B comes next.
+	n2, _ := db.next("deck")
+	if n2.Card.Concept != "B" {
+		t.Errorf("next = %q, want B", n2.Card.Concept)
+	}
+	if n2.Counts.Learning != 1 || n2.Counts.New != 1 {
+		t.Errorf("counts = %+v", n2.Counts)
+	}
+}
+
+func TestDeckSettingsRoundtrip(t *testing.T) {
+	db := newTestDB(t)
+	if err := db.saveSettings("deck", map[string]string{"working_set": "6", "retention": "0.85"}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := db.deckParams("deck")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.WorkingSet != 6 || p.Retention != 0.85 || p.Criterion != 3 || p.MaxIntervalDays != 90 {
+		t.Errorf("params = %+v", p)
+	}
+	// Removing the front matter goes back to the defaults.
+	if err := db.saveSettings("deck", nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := db.deckParams("deck"); p != defaultParams() {
+		t.Errorf("params after clear = %+v", p)
+	}
+	if err := db.saveSettings("deck", map[string]string{"retention": "3"}); err == nil {
+		t.Error("invalid setting should be rejected")
+	}
+}
+
+func TestResetDeckClearsLearningState(t *testing.T) {
+	db := newTestDB(t)
+	db.syncCards("deck", []Card{{Concept: "A", Reference: "Ref A"}})
+	n, _ := db.next("deck")
+	db.submitReview(n.Card.ID, true, 1, 1)
+	if err := db.resetDeck("deck"); err != nil {
+		t.Fatal(err)
+	}
+	card, _ := db.getCard(n.Card.ID)
+	if card.Phase != phaseNew || card.Step != 0 || card.LastTurn != 0 {
+		t.Errorf("card after reset = %+v", card)
+	}
+	if turn, _ := db.deckTurn("deck"); turn != 0 {
+		t.Errorf("turn after reset = %d", turn)
+	}
+}
+
+// An old-schema database (half-life model, minutes) migrates to the
+// two-regime model without losing schedules.
+func TestMigrateV3FromHalfLifeModel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	conn, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Now().UTC().Add(48 * time.Hour)
+	for _, q := range []string{
+		`CREATE TABLE cards (id INTEGER PRIMARY KEY AUTOINCREMENT, deck TEXT NOT NULL, concept TEXT NOT NULL,
+			reference TEXT NOT NULL, stability REAL NOT NULL DEFAULT 0, difficulty REAL NOT NULL DEFAULT 0.28,
+			reps INTEGER NOT NULL DEFAULT 0, lapses INTEGER NOT NULL DEFAULT 0, last_review DATETIME, due_date DATETIME,
+			ref_hash TEXT NOT NULL DEFAULT '', UNIQUE(deck, concept))`,
+		`CREATE TABLE reviews (id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, reviewed_at DATETIME NOT NULL,
+			keywords_score REAL NOT NULL, accuracy REAL NOT NULL, correct BOOLEAN NOT NULL,
+			stability_before REAL NOT NULL, stability_after REAL NOT NULL, interval_days REAL NOT NULL)`,
+		`CREATE TABLE schema_version (version INTEGER PRIMARY KEY)`,
+		`INSERT INTO schema_version VALUES (1), (2)`,
+		`INSERT INTO cards (deck, concept, reference) VALUES ('deck', 'New', 'r')`,
+	} {
+		if _, err := conn.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := conn.Exec(`INSERT INTO cards (deck, concept, reference, stability, difficulty, reps, last_review, due_date)
+		VALUES ('deck', 'Old', 'r', 2880, 0.3, 4, ?, ?)`, time.Now().UTC(), due); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+
+	db, err := openDB(path, defaultParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.close()
+	cards, err := db.deckCards("deck")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cards[0].Phase != phaseNew {
+		t.Errorf("unreviewed card phase = %v, want new", cards[0].Phase)
+	}
+	old := cards[1]
+	if old.Phase != phaseReview || old.Stability != 2 || old.Difficulty != 5 {
+		t.Errorf("reviewed card = %+v, want review, S=2 days, D=5", old)
+	}
+	if old.DueDate == nil || old.DueDate.Sub(due).Abs() > time.Second {
+		t.Errorf("due date changed: %v, want %v", old.DueDate, due)
 	}
 }

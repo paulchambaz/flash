@@ -17,7 +17,7 @@ type flashServer struct {
 	token   string
 	dataDir string
 	evalCfg evalConfig
-	pace    time.Duration
+	params  params // default deck settings
 	mu      sync.RWMutex
 	dbs     map[string]*DB
 }
@@ -27,15 +27,44 @@ type reviewRequest struct {
 	Correct       bool    `json:"correct"`
 	Accuracy      float64 `json:"accuracy"`
 	KeywordsScore float64 `json:"keywords_score"`
-	PaceSeconds   float64 `json:"pace_seconds"`
 }
 
 type reviewResponse struct {
+	Phase           string    `json:"phase"`
 	Stability       float64   `json:"stability"`
 	Difficulty      float64   `json:"difficulty"`
 	IntervalDays    float64   `json:"interval_days"`
 	NextDue         time.Time `json:"next_due"`
 	ReshowInSession bool      `json:"reshow_in_session"`
+}
+
+func newReviewResponse(sr schedResult) reviewResponse {
+	return reviewResponse{
+		Phase:           sr.phase.String(),
+		Stability:       sr.stability,
+		Difficulty:      sr.difficulty,
+		IntervalDays:    sr.intervalDays,
+		NextDue:         sr.nextDue,
+		ReshowInSession: sr.inSession,
+	}
+}
+
+func (rr reviewResponse) schedResult() schedResult {
+	ph := phaseNew
+	for _, p := range []phase{phaseLearning, phaseReview, phaseRelearning} {
+		if p.String() == rr.Phase {
+			ph = p
+		}
+	}
+	return schedResult{
+		phase:          ph,
+		stability:      rr.Stability,
+		difficulty:     rr.Difficulty,
+		intervalDays:   rr.IntervalDays,
+		nextDue:        rr.NextDue,
+		inSession:      rr.ReshowInSession,
+		retrievability: -1,
+	}
 }
 
 func runServe(cfg appConfig) error {
@@ -54,7 +83,7 @@ func runServe(cfg appConfig) error {
 		token:   cfg.ServeToken,
 		dataDir: dataDir,
 		evalCfg: evalConfigFrom(cfg),
-		pace:    cfg.Pace,
+		params:  cfg.Params,
 		dbs:     make(map[string]*DB),
 	}
 
@@ -65,7 +94,7 @@ func runServe(cfg appConfig) error {
 	mux.HandleFunc("GET /decks/{deck}/content", s.auth(s.handlePullDeck))
 	mux.HandleFunc("DELETE /decks/{deck}", s.auth(s.handleDeleteDeck))
 	mux.HandleFunc("POST /decks/{deck}/push", s.auth(s.handlePush))
-	mux.HandleFunc("GET /decks/{deck}/cards/due", s.auth(s.handleDueCards))
+	mux.HandleFunc("GET /decks/{deck}/next", s.auth(s.handleNext))
 	mux.HandleFunc("GET /decks/{deck}/total", s.auth(s.handleDeckTotal))
 	mux.HandleFunc("POST /decks/{deck}/cards/review", s.auth(s.handleReview))
 	mux.HandleFunc("POST /decks/{deck}/cards/evaluate", s.auth(s.handleEvaluate))
@@ -102,7 +131,7 @@ func (s *flashServer) getDB(deck string) (*DB, error) {
 		return db, nil
 	}
 	dbPath := filepath.Join(s.dataDir, deck+".db")
-	db, err := openDB(dbPath, s.pace)
+	db, err := openDB(dbPath, s.params)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +153,7 @@ func (s *flashServer) handlePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cards, err := parseDeck(mdPath)
+	cards, settings, err := parseDeckFile(mdPath)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "parse deck: " + err.Error()})
 		return
@@ -139,23 +168,27 @@ func (s *flashServer) handlePush(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	if err := db.saveSettings(deck, settings); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "deck settings: " + err.Error()})
+		return
+	}
 
 	writeJSON(w, http.StatusOK, map[string]int{"synced": len(cards)})
 }
 
-func (s *flashServer) handleDueCards(w http.ResponseWriter, r *http.Request) {
+func (s *flashServer) handleNext(w http.ResponseWriter, r *http.Request) {
 	deck := r.PathValue("deck")
 	db, err := s.getDB(deck)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	cards, err := db.dueCards(deck)
+	n, err := db.next(deck)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, cards)
+	writeJSON(w, http.StatusOK, n)
 }
 
 func (s *flashServer) handleDeckTotal(w http.ResponseWriter, r *http.Request) {
@@ -186,23 +219,12 @@ func (s *flashServer) handleReview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	pace := s.pace
-	if req.PaceSeconds > 0 {
-		pace = time.Duration(req.PaceSeconds * float64(time.Second))
-	}
-	sr, err := db.submitReviewWithPace(req.CardID, req.Correct, req.Accuracy, req.KeywordsScore, pace)
+	sr, err := db.submitReview(req.CardID, req.Correct, req.Accuracy, req.KeywordsScore)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-
-	writeJSON(w, http.StatusOK, reviewResponse{
-		Stability:       sr.stability,
-		Difficulty:      sr.difficulty,
-		IntervalDays:    sr.intervalDays,
-		NextDue:         sr.nextDue,
-		ReshowInSession: sr.reshowInSession,
-	})
+	writeJSON(w, http.StatusOK, newReviewResponse(sr))
 }
 
 func (s *flashServer) handleReset(w http.ResponseWriter, r *http.Request) {
@@ -338,16 +360,16 @@ func (s *flashServer) handlePullDeck(w http.ResponseWriter, r *http.Request) {
 }
 
 type evaluateRequest struct {
-	CardID      int64   `json:"card_id"`
-	Answer      string  `json:"answer"`
-	PaceSeconds float64 `json:"pace_seconds"`
-	Threshold   float64 `json:"threshold"`
+	CardID    int64   `json:"card_id"`
+	Answer    string  `json:"answer"`
+	Threshold float64 `json:"threshold"`
 }
 
 type evaluateResponse struct {
 	Correct         bool      `json:"correct"`
 	Accuracy        float64   `json:"accuracy"`
 	KeywordsScore   float64   `json:"keywords_score"`
+	Phase           string    `json:"phase"`
 	ReshowInSession bool      `json:"reshow_in_session"`
 	NextDue         time.Time `json:"next_due"`
 }
@@ -383,11 +405,7 @@ func (s *flashServer) handleEvaluate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pace := s.pace
-	if req.PaceSeconds > 0 {
-		pace = time.Duration(req.PaceSeconds * float64(time.Second))
-	}
-	sr, err := db.submitReviewWithPace(card.ID, result.correct, result.accuracy, result.keywordsScore, pace)
+	sr, err := db.submitReview(card.ID, result.correct, result.accuracy, result.keywordsScore)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "submit review: " + err.Error()})
 		return
@@ -397,7 +415,8 @@ func (s *flashServer) handleEvaluate(w http.ResponseWriter, r *http.Request) {
 		Correct:         result.correct,
 		Accuracy:        result.accuracy,
 		KeywordsScore:   result.keywordsScore,
-		ReshowInSession: sr.reshowInSession,
+		Phase:           sr.phase.String(),
+		ReshowInSession: sr.inSession,
 		NextDue:         sr.nextDue,
 	})
 }

@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 // setupDeck writes a deck.md, parses it, opens a DB, and syncs the cards.
@@ -24,7 +23,7 @@ func setupDeck(t *testing.T, content string) (*DB, string) {
 		t.Fatalf("parseDeck: %v", err)
 	}
 
-	db, err := openDB(dbPath, 24*time.Hour)
+	db, err := openDB(dbPath, defaultParams())
 	if err != nil {
 		t.Fatalf("openDB: %v", err)
 	}

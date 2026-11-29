@@ -29,43 +29,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.launch
-import kotlin.math.exp
-import kotlin.math.ln
-
-private val STEP_MIN_MS = 60_000L
-private val STEP_MAX_MS = 31_536_000_000L
-
-private fun msToPos(ms: Long): Float =
-    ((ln(ms.toDouble()) - ln(STEP_MIN_MS.toDouble())) /
-     (ln(STEP_MAX_MS.toDouble()) - ln(STEP_MIN_MS.toDouble()))).toFloat()
-
-private fun posToMs(pos: Float): Long {
-    val lnMin = ln(STEP_MIN_MS.toDouble())
-    val lnMax = ln(STEP_MAX_MS.toDouble())
-    return exp(lnMin + pos * (lnMax - lnMin)).toLong()
-}
-
-private fun snapStep(ms: Long): Long {
-    val snapPoints = longArrayOf(
-        60_000, 300_000, 600_000, 1_800_000,
-        3_600_000, 21_600_000, 86_400_000, 259_200_000,
-        604_800_000, 1_209_600_000,
-        2_592_000_000, 5_184_000_000, 7_776_000_000,
-        15_552_000_000, 31_536_000_000,
-    )
-    val pos = msToPos(ms)
-    return snapPoints.minByOrNull { kotlin.math.abs(msToPos(it) - pos) }
-        ?.takeIf { kotlin.math.abs(msToPos(it) - pos) < 0.02f } ?: ms
-}
-
-private fun formatStep(ms: Long): String = when {
-    ms < 3_600_000L        -> "${ms / 60_000} min"
-    ms < 86_400_000L       -> "${ms / 3_600_000} h"
-    ms < 604_800_000L      -> "${ms / 86_400_000} d"
-    ms < 2_592_000_000L    -> "${ms / 604_800_000} w"
-    ms < 31_536_000_000L   -> "${ms / 2_592_000_000} mo"
-    else                   -> "${ms / 31_536_000_000} y"
-}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -75,13 +38,11 @@ fun SettingsScreen(
     initialTheme: String,
     initialAccentIndex: Int,
     initialThreshold: Float,
-    initialStep: Long,
     onBack: () -> Unit,
     onSave: suspend (url: String, token: String) -> Unit,
     onThemeChange: (String) -> Unit,
     onAccentChange: (Int) -> Unit,
     onThresholdChange: (Float) -> Unit,
-    onStepChange: (Long) -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
     val isImeVisible = WindowInsets.isImeVisible
@@ -94,7 +55,6 @@ fun SettingsScreen(
     var theme by remember { mutableStateOf(initialTheme) }
     var accentIndex by remember { mutableIntStateOf(initialAccentIndex) }
     var threshold by remember { mutableFloatStateOf(initialThreshold) }
-    var stepMs by remember { mutableLongStateOf(initialStep) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var showSaved by remember { mutableStateOf(false) }
@@ -226,27 +186,6 @@ fun SettingsScreen(
                     val snapped = if (kotlin.math.abs(v - 0.7f) < 0.03f) 0.7f else v
                     threshold = snapped
                     onThresholdChange(snapped)
-                },
-                valueRange = 0f..1f,
-                colors = SliderDefaults.colors(thumbColor = CurrentAccent, activeTrackColor = CurrentAccent),
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Pace", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onBackground)
-                Text(formatStep(stepMs), style = MaterialTheme.typography.bodyMedium, color = CurrentAccent)
-            }
-            Slider(
-                value = msToPos(stepMs),
-                onValueChange = { pos ->
-                    val snapped = snapStep(posToMs(pos))
-                    stepMs = snapped
-                    onStepChange(snapped)
                 },
                 valueRange = 0f..1f,
                 colors = SliderDefaults.colors(thumbColor = CurrentAccent, activeTrackColor = CurrentAccent),

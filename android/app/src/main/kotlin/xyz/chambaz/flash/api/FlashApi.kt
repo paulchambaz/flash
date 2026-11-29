@@ -6,10 +6,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import xyz.chambaz.flash.model.CardState
 import xyz.chambaz.flash.model.DayActivity
 import xyz.chambaz.flash.model.DeckItem
 import xyz.chambaz.flash.model.EvaluateResult
+import xyz.chambaz.flash.model.NextCard
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -51,16 +51,10 @@ class FlashApi(private val baseUrl: String, private val token: String) {
         return gson.fromJson(body, type) ?: emptyList()
     }
 
-    fun dueCards(deck: String): List<CardState> {
-        val body = get("/decks/$deck/cards/due")
-        val type = object : TypeToken<List<CardState>>() {}.type
-        return gson.fromJson(body, type) ?: emptyList()
-    }
-
-    fun deckTotal(deck: String): Int {
-        val body = get("/decks/$deck/total")
-        val obj = gson.fromJson(body, Map::class.java)
-        return (obj["total"] as? Double)?.toInt() ?: 0
+    /** The server picks the next card: learning steps, due reviews, new cards, then early reviews. */
+    fun next(deck: String): NextCard {
+        val body = get("/decks/$deck/next")
+        return gson.fromJson(body, NextCard::class.java)
     }
 
     fun activity(): List<DayActivity> {
@@ -69,11 +63,10 @@ class FlashApi(private val baseUrl: String, private val token: String) {
         return gson.fromJson(body, type) ?: emptyList()
     }
 
-    fun evaluate(deck: String, cardId: Long, answer: String, stepMs: Long, threshold: Float): EvaluateResult {
+    fun evaluate(deck: String, cardId: Long, answer: String, threshold: Float): EvaluateResult {
         val body = post("/decks/$deck/cards/evaluate", mapOf(
             "card_id" to cardId,
             "answer" to answer,
-            "pace_seconds" to stepMs / 1000.0,
             "threshold" to threshold,
         ))
         return gson.fromJson(body, EvaluateResult::class.java)

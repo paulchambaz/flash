@@ -18,7 +18,7 @@ type appConfig struct {
 	Password  string
 	Model     string
 	Threshold float64
-	Pace      time.Duration
+	Params    params // default per-deck settings; deck front matter overrides them
 
 	ServeHost  string
 	ServePort  int
@@ -38,7 +38,12 @@ type fileConfig struct {
 	Password  string  `toml:"ollama_pass"`
 	Model     string  `toml:"ollama_model"`
 	Threshold float64 `toml:"threshold"`
-	Pace      string  `toml:"pace"`
+
+	Retention   float64 `toml:"retention"`
+	WorkingSet  int     `toml:"working_set"`
+	Criterion   int     `toml:"criterion"`
+	MaxInterval string  `toml:"max_interval"`
+	Difficulty  string  `toml:"difficulty"`
 
 	ServeHost  string `toml:"serve_host"`
 	ServePort  int    `toml:"serve_port"`
@@ -106,7 +111,7 @@ func loadConfig(deckPath string) appConfig {
 	cfg := appConfig{
 		Model:      "qwen3:4b-instruct-2507-q4_K_M",
 		Threshold:  0.7,
-		Pace:       7 * 24 * time.Hour,
+		Params:     defaultParams(),
 		ServeHost:  "0.0.0.0",
 		ServePort:  8765,
 		RemotePort: 443,
@@ -147,9 +152,25 @@ func loadConfig(deckPath string) appConfig {
 			if fc.Threshold > 0 {
 				cfg.Threshold = fc.Threshold
 			}
-			if fc.Pace != "" {
-				if d, err := parseDuration(fc.Pace); err == nil && d > 0 {
-					cfg.Pace = d
+			fileParams := map[string]string{}
+			if fc.Retention != 0 {
+				fileParams["retention"] = strconv.FormatFloat(fc.Retention, 'f', -1, 64)
+			}
+			if fc.WorkingSet != 0 {
+				fileParams["working_set"] = strconv.Itoa(fc.WorkingSet)
+			}
+			if fc.Criterion != 0 {
+				fileParams["criterion"] = strconv.Itoa(fc.Criterion)
+			}
+			if fc.MaxInterval != "" {
+				fileParams["max_interval"] = fc.MaxInterval
+			}
+			if fc.Difficulty != "" {
+				fileParams["difficulty"] = fc.Difficulty
+			}
+			for k, v := range fileParams {
+				if err := cfg.Params.set(k, v); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: config %s: %v\n", path, err)
 				}
 			}
 			if fc.ServeHost != "" {
@@ -199,9 +220,17 @@ func loadConfig(deckPath string) appConfig {
 			cfg.Threshold = f
 		}
 	}
-	if v := os.Getenv("FLASH_PACE"); v != "" {
-		if d, err := parseDuration(v); err == nil && d > 0 {
-			cfg.Pace = d
+	for key, env := range map[string]string{
+		"retention":    "FLASH_RETENTION",
+		"working_set":  "FLASH_WORKING_SET",
+		"criterion":    "FLASH_CRITERION",
+		"max_interval": "FLASH_MAX_INTERVAL",
+		"difficulty":   "FLASH_DIFFICULTY",
+	} {
+		if v := os.Getenv(env); v != "" {
+			if err := cfg.Params.set(key, v); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: %s: %v\n", env, err)
+			}
 		}
 	}
 	if v := os.Getenv("FLASH_DB"); v != "" {
@@ -246,11 +275,6 @@ func loadConfig(deckPath string) appConfig {
 	if clif.threshold != "" {
 		if f, err := strconv.ParseFloat(clif.threshold, 64); err == nil {
 			cfg.Threshold = f
-		}
-	}
-	if clif.pace != "" {
-		if d, err := parseDuration(clif.pace); err == nil && d > 0 {
-			cfg.Pace = d
 		}
 	}
 	if clif.db != "" {

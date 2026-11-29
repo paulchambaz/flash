@@ -14,11 +14,10 @@ type remoteStore struct {
 	baseURL string
 	deck    string
 	token   string
-	step    time.Duration
 	client  *http.Client
 }
 
-func newRemoteStore(host, deck, token string, port int, step time.Duration) *remoteStore {
+func newRemoteStore(host, deck, token string, port int) *remoteStore {
 	host = strings.TrimPrefix(strings.TrimPrefix(host, "https://"), "http://")
 	if !strings.ContainsRune(host, ':') {
 		host = fmt.Sprintf("%s:%d", host, port)
@@ -27,19 +26,18 @@ func newRemoteStore(host, deck, token string, port int, step time.Duration) *rem
 		baseURL: "https://" + host,
 		deck:    deck,
 		token:   token,
-		step:    step,
 		client:  &http.Client{Timeout: 15 * time.Second},
 	}
 }
 
-func (r *remoteStore) dueCards(_ string) ([]CardState, error) {
-	resp, err := r.do("GET", "/decks/"+r.deck+"/cards/due", nil, "")
+func (r *remoteStore) next(_ string) (nextCard, error) {
+	resp, err := r.do("GET", "/decks/"+r.deck+"/next", nil, "")
 	if err != nil {
-		return nil, err
+		return nextCard{}, err
 	}
 	defer resp.Body.Close()
-	var cards []CardState
-	return cards, json.NewDecoder(resp.Body).Decode(&cards)
+	var n nextCard
+	return n, json.NewDecoder(resp.Body).Decode(&n)
 }
 
 func (r *remoteStore) deckTotal(_ string) (int, error) {
@@ -60,7 +58,6 @@ func (r *remoteStore) submitReview(cardID int64, correct bool, accuracy, keyword
 		Correct:       correct,
 		Accuracy:      accuracy,
 		KeywordsScore: keywordsScore,
-		PaceSeconds:   r.step.Seconds(),
 	})
 	if err != nil {
 		return schedResult{}, err
@@ -76,13 +73,7 @@ func (r *remoteStore) submitReview(cardID int64, correct bool, accuracy, keyword
 	if err := json.NewDecoder(resp.Body).Decode(&rr); err != nil {
 		return schedResult{}, err
 	}
-	return schedResult{
-		stability:       rr.Stability,
-		difficulty:      rr.Difficulty,
-		intervalDays:    rr.IntervalDays,
-		nextDue:         rr.NextDue,
-		reshowInSession: rr.ReshowInSession,
-	}, nil
+	return rr.schedResult(), nil
 }
 
 func (r *remoteStore) close() error { return nil }

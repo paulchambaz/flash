@@ -1,171 +1,145 @@
 package main
 
-import (
-	"math"
-	"time"
+import "math"
+
+// Long-term memory model (phase 2): DSR — difficulty, stability, retrievability —
+// in the FSRS-6 form. Stability S is in days: the time for retrievability to
+// fall from 1 to 0.9. Difficulty D ∈ [1, 10].
+//
+// The model is only applied to cards that have passed the acquisition phase
+// (see session.go). Same-day learning steps are handled by rule, not by this
+// model, because FSRS predicts same-day recall poorly.
+
+// fsrsW holds the FSRS-6 default parameters (fsrs-rs / py-fsrs v6), fitted on a
+// large corpus of Anki reviews. Index meaning:
+//
+//	w0..w3   initial stability per first grade (unused: graduation sets S₀)
+//	w4, w5   initial difficulty
+//	w6, w7   difficulty update and mean reversion
+//	w8..w10  stability growth after a successful recall
+//	w11..w14 stability after a lapse
+//	w15, w16 hard penalty, easy bonus
+//	w17..w19 same-day stability (lapse cap only)
+//	w20      forgetting-curve decay
+var fsrsW = [21]float64{
+	0.212, 1.2931, 2.3065, 8.2956,
+	6.4133, 0.8334, 3.0194, 0.001,
+	1.8722, 0.1666, 0.796,
+	1.4835, 0.0614, 0.2629, 1.6483,
+	0.6014, 1.8729,
+	0.5425, 0.0912, 0.0658,
+	0.1542,
+}
+
+type grade int
+
+const (
+	gradeAgain grade = 1
+	gradeHard  grade = 2
+	gradeGood  grade = 3
+	gradeEasy  grade = 4
 )
 
-// reshowWindow: cards scheduled within this duration come back in the same session.
-const reshowWindow = time.Hour
+// hardAccuracy: a correct answer below this LLM accuracy counts as Hard.
+// Easy is never assigned: a typed answer graded by an LLM carries no signal
+// of effortless recall, and the easy bonus would inflate intervals.
+const hardAccuracy = 0.85
 
-// hMinMinutes: minimum half-life — floor for how quickly a card can reappear.
-const hMinMinutes = 1.0
-
-// defaultTheta: prior learning rate for a card with no history.
-// At θ=0.28, roughly 4 correct answers at accuracy 0.9 bring a card from
-// s=0 (new) to s=1 (mastered), regardless of pace.
-const defaultTheta = 0.28
-
-// thetaLambda: regularisation strength anchoring θ toward defaultTheta.
-// When reviews are non-informative (always on-schedule), the prior dominates.
-// When hard evidence exists (failures at short intervals, late reviews), data wins.
-const thetaLambda = 0.2
-
-type schedResult struct {
-	stability       float64 // half-life in minutes: hMin × (pace/hMin)^s
-	difficulty      float64 // per-card learning rate θ ∈ [0.01, 1]
-	intervalDays    float64
-	nextDue         time.Time
-	reshowInSession bool
-}
-
-// reviewPoint holds the outcome of one review in a card's history.
-type reviewPoint struct {
-	dtMinutes float64 // minutes elapsed since the previous review (0 for first)
-	correct   bool
-	accuracy  float64 // ∈ [0, 1]
-}
-
-// schedule returns the next review interval using a log-scale Bayesian model.
-//
-// Normalized stability s ∈ [0, 1] maps to half-life h via:
-//
-//	h(s) = hMin × (pace/hMin)^s        (log-linear)
-//
-// s=0 → h=1 min (new card), s=1 → h=pace (fully mastered).
-// Pace is a true scaling factor: same learning curve shape regardless of pace.
-//
-// Per-review update:
-//
-//	s_i = clip(s_{i−1} + θ · d_i, 0, 1)
-//	d_i = accuracy_i          if correct   →  d ∈ [0, +1]
-//	d_i = accuracy_i − 1      if incorrect →  d ∈ [−1,  0]
-//
-// θ is estimated from the full history by minimising a regularised loss:
-//
-//	L(θ) = Σ (c_i − r^{Δt_i/h(s_{i−1})})²  +  λ (log θ − log θ₀)²
-//
-// c_i ∈ {0,1} is the binary recall outcome (not the continuous accuracy).
-// This separation is essential: using continuous acc in the prediction loss
-// causes θ to collapse when accuracy < r, because the residual (acc − r) is
-// constant across all θ when reviews happen on schedule (Δt ≈ h).
-// The regularisation term anchors θ toward defaultTheta when data is
-// non-informative (consistent on-schedule reviews), and yields to the data
-// when failures or irregular timing provide genuine signal.
-func schedule(state CardState, history []reviewPoint, correct bool, accuracy float64, pace time.Duration, now time.Time) schedResult {
-	const r = 0.85
-
-	hMax := pace.Minutes()
-	if hMax < 1 {
-		hMax = 7 * 24 * 60
-	}
-
-	// dt for the current review (0 if card never reviewed before).
-	var dtCurrent float64
-	if state.LastReview != nil {
-		dtCurrent = now.Sub(*state.LastReview).Minutes()
-	}
-
-	// Append current review so θ estimation includes it.
-	all := make([]reviewPoint, len(history)+1)
-	copy(all, history)
-	all[len(history)] = reviewPoint{dtMinutes: dtCurrent, correct: correct, accuracy: accuracy}
-
-	// Need ≥ 2 reviews to compare prediction to outcome.
-	theta := defaultTheta
-	if len(all) >= 2 {
-		theta = estimateTheta(all, r, hMax)
-	}
-
-	s := simulateS(theta, all)
-	h := math.Max(hMinMinutes, math.Min(hMax, sToH(s, hMax)))
-	interval := time.Duration(h * float64(time.Minute))
-
-	return schedResult{
-		stability:       h,
-		difficulty:      theta,
-		intervalDays:    interval.Hours() / 24.0,
-		nextDue:         now.Add(interval),
-		reshowInSession: interval <= reshowWindow,
+func gradeOf(correct bool, accuracy float64) grade {
+	switch {
+	case !correct:
+		return gradeAgain
+	case accuracy < hardAccuracy:
+		return gradeHard
+	default:
+		return gradeGood
 	}
 }
 
-// sToH maps normalized stability s ∈ [0,1] to half-life in minutes.
-// s=0 → hMin, s=1 → hMax, log-linear in between.
-func sToH(s, hMax float64) float64 {
-	return hMinMinutes * math.Pow(hMax/hMinMinutes, s)
-}
+const (
+	minStability = 0.01 // days
+	minDiff      = 1.0
+	maxDiff      = 10.0
+)
 
-// simulateS forward-simulates normalized stability for a given θ over history.
-func simulateS(theta float64, history []reviewPoint) float64 {
-	s := 0.0
-	for _, p := range history {
-		s = math.Max(0, math.Min(1, s+theta*reviewSignal(p)))
+func fsrsDecay() float64  { return -fsrsW[20] }
+func fsrsFactor() float64 { return math.Pow(0.9, 1/fsrsDecay()) - 1 }
+
+// retrievability R(t, S) = (1 + F·t/S)^C — power-law forgetting curve,
+// with F chosen so that R(S, S) = 0.9.
+func retrievability(elapsedDays, stability float64) float64 {
+	if stability <= 0 {
+		return 0
 	}
-	return s
-}
-
-// estimateTheta returns θ ∈ [0.01, 1] minimising the regularised loss
-// over the full review history, via a 300-point log-scale grid search.
-func estimateTheta(history []reviewPoint, r, hMax float64) float64 {
-	const steps = 300
-	logLo, logHi := math.Log(0.01), math.Log(1.0)
-
-	best, bestLoss := defaultTheta, math.Inf(1)
-	for i := 0; i <= steps; i++ {
-		theta := math.Exp(logLo + float64(i)/steps*(logHi-logLo))
-		if l := thetaLoss(theta, history, r, hMax); l < bestLoss {
-			bestLoss = l
-			best = theta
-		}
+	if elapsedDays < 0 {
+		elapsedDays = 0
 	}
-	return math.Max(0.01, math.Min(1.0, best))
+	return math.Pow(1+fsrsFactor()*elapsedDays/stability, fsrsDecay())
 }
 
-// thetaLoss computes the regularised loss for a given θ:
+// intervalDays returns the time until R drops to the target retention:
+// I = (S/F)·(r^(1/C) − 1), bounded to [minDays, maxDays].
+func intervalDays(stability, retention, minDays, maxDays float64) float64 {
+	i := stability / fsrsFactor() * (math.Pow(retention, 1/fsrsDecay()) - 1)
+	return math.Max(minDays, math.Min(maxDays, i))
+}
+
+func clampDifficulty(d float64) float64 { return math.Max(minDiff, math.Min(maxDiff, d)) }
+
+// nextDifficulty: linear step by grade, damped near 10, with a slight
+// mean reversion toward the initial difficulty of an Easy card.
+func nextDifficulty(d float64, g grade) float64 {
+	delta := -fsrsW[6] * float64(g-3)
+	damped := d + delta*(10-d)/9
+	target := fsrsW[4] - math.Exp(fsrsW[5]*3) + 1 // D₀(Easy), unclamped as in FSRS
+	return clampDifficulty(fsrsW[7]*target + (1-fsrsW[7])*damped)
+}
+
+// stabilityAfterRecall: S' = S·(1 + e^w8·(11−D)·S^−w9·(e^(w10·(1−R)) − 1)·h)
 //
-//	L(θ) = Σ (c_i − r^{Δt_i/h(s_{i−1})})²  +  λ (log θ − log θ₀)²
-//
-// c_i ∈ {0,1} — binary recall outcome, not continuous accuracy.
-func thetaLoss(theta float64, history []reviewPoint, r, hMax float64) float64 {
-	s := 0.0
-	var loss float64
-	for _, p := range history {
-		if p.dtMinutes > 0 {
-			h := math.Max(hMinMinutes, math.Min(hMax, sToH(s, hMax)))
-			pred := math.Pow(r, p.dtMinutes/h)
-			c := 0.0
-			if p.correct {
-				c = 1.0
-			}
-			diff := c - pred
-			loss += diff * diff
-		}
-		s = math.Max(0, math.Min(1, s+theta*reviewSignal(p)))
+// (11−D): hard cards consolidate slower. S^−w9: diminishing returns.
+// e^(w10(1−R))−1: spacing effect — recalling a nearly forgotten card
+// strengthens storage far more than recalling a fresh one.
+func stabilityAfterRecall(s, d, r float64, g grade) float64 {
+	mult := 1.0
+	switch g {
+	case gradeHard:
+		mult = fsrsW[15]
+	case gradeEasy:
+		mult = fsrsW[16]
 	}
-	// Log-space regularisation: pulls θ toward defaultTheta when data is flat.
-	logRatio := math.Log(theta) - math.Log(defaultTheta)
-	loss += thetaLambda * logRatio * logRatio
-	return loss
+	growth := math.Exp(fsrsW[8]) * (11 - d) * math.Pow(s, -fsrsW[9]) * (math.Exp(fsrsW[10]*(1-r)) - 1) * mult
+	return math.Max(minStability, s*(1+growth))
 }
 
-// reviewSignal maps a review outcome to a stability update signal ∈ [−1, +1].
-//
-//	Correct,   accuracy 1.0 → +1.0  (maximum growth)
-//	Incorrect, accuracy 0.0 → −1.0  (maximum decay)
-func reviewSignal(p reviewPoint) float64 {
-	if p.correct {
-		return p.accuracy
+// stabilityShortTerm handles a review less than a day after the previous one
+// (early review): S' = S·e^(w17·(G−3+w18))·S^−w19, never decreasing on success.
+// Grinding the same card within a day therefore cannot inflate its schedule.
+func stabilityShortTerm(s float64, g grade) float64 {
+	inc := math.Exp(fsrsW[17]*(float64(g)-3+fsrsW[18])) * math.Pow(s, -fsrsW[19])
+	if g >= gradeGood {
+		inc = math.Max(inc, 1)
 	}
-	return p.accuracy - 1.0
+	return math.Max(minStability, s*inc)
+}
+
+// stabilityAfterLapse: S' = min(w11·D^−w12·((S+1)^w13 − 1)·e^(w14·(1−R)), S/e^(w17·w18)).
+func stabilityAfterLapse(s, d, r float64) float64 {
+	long := fsrsW[11] * math.Pow(d, -fsrsW[12]) * (math.Pow(s+1, fsrsW[13]) - 1) * math.Exp(fsrsW[14]*(1-r))
+	short := s / math.Exp(fsrsW[17]*fsrsW[18])
+	return math.Max(minStability, math.Min(long, short))
+}
+
+// Graduation from acquisition to long-term memory. The number of failures n
+// before reaching the criterion is the evidence of difficulty: the first
+// answer to a card you did not write is almost always wrong and says nothing.
+const (
+	graduationStability = 1.0 // S_base, days
+	graduationBeta      = 0.3 // S₀ = S_base·e^(−β·n)
+	graduationDelta     = 0.5 // D₀ = D_deck + δ·n
+)
+
+func graduationState(fails int, deckDifficulty float64) (stability, difficulty float64) {
+	n := float64(fails)
+	return graduationStability * math.Exp(-graduationBeta*n), clampDifficulty(deckDifficulty + graduationDelta*n)
 }

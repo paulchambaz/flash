@@ -26,7 +26,7 @@ func newTestFlashServer(t *testing.T) (*httptest.Server, *flashServer) {
 	mux.HandleFunc("GET /decks/{deck}/content", s.auth(s.handlePullDeck))
 	mux.HandleFunc("DELETE /decks/{deck}", s.auth(s.handleDeleteDeck))
 	mux.HandleFunc("POST /decks/{deck}/push", s.auth(s.handlePush))
-	mux.HandleFunc("GET /decks/{deck}/cards/due", s.auth(s.handleDueCards))
+	mux.HandleFunc("GET /decks/{deck}/next", s.auth(s.handleNext))
 	mux.HandleFunc("GET /decks/{deck}/total", s.auth(s.handleDeckTotal))
 	mux.HandleFunc("POST /decks/{deck}/cards/review", s.auth(s.handleReview))
 	mux.HandleFunc("POST /decks/{deck}/reset", s.auth(s.handleReset))
@@ -122,21 +122,52 @@ func TestServeHandlePush(t *testing.T) {
 	}
 }
 
-func TestServeHandleDueCards(t *testing.T) {
-	srv, _ := newTestFlashServer(t)
-	pushDeckToServer(t, srv, "testdeck", "Q\nA\n")
-
-	req := authRequest(t, "GET", srv.URL+"/decks/testdeck/cards/due", nil, "")
-	resp := do(t, req)
+func getNext(t *testing.T, srv *httptest.Server, deck string) nextCard {
+	t.Helper()
+	resp := do(t, authRequest(t, "GET", srv.URL+"/decks/"+deck+"/next", nil, ""))
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
+		t.Fatalf("next status = %d, want 200", resp.StatusCode)
 	}
-	var cards []CardState
-	json.NewDecoder(resp.Body).Decode(&cards)
-	if len(cards) != 1 {
-		t.Errorf("len(cards) = %d, want 1", len(cards))
+	var n nextCard
+	if err := json.NewDecoder(resp.Body).Decode(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestServeHandleNext(t *testing.T) {
+	srv, _ := newTestFlashServer(t)
+	pushDeckToServer(t, srv, "testdeck", "Q\nA\n\nQ2\nA2\n")
+
+	n := getNext(t, srv, "testdeck")
+	if n.Card == nil || n.Card.Concept != "Q" {
+		t.Fatalf("card = %+v, want Q", n.Card)
+	}
+	if n.Source != sourceNew || n.Counts.New != 2 {
+		t.Errorf("next = %+v, want source new and 2 new cards", n)
+	}
+}
+
+func TestServePushFrontMatter(t *testing.T) {
+	srv, s := newTestFlashServer(t)
+	pushDeckToServer(t, srv, "testdeck", "---\nworking_set: 2\nmax_interval: 30d\n---\nQ\nA\n")
+	db, err := s.getDB("testdeck")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := db.deckParams("testdeck")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.WorkingSet != 2 || p.MaxIntervalDays != 30 || p.Retention != 0.9 {
+		t.Errorf("params = %+v", p)
+	}
+
+	resp := do(t, authRequest(t, "POST", srv.URL+"/decks/testdeck/push", []byte("---\nretention: 2\n---\nQ\nA\n"), "text/plain"))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad front matter: status = %d, want 400", resp.StatusCode)
 	}
 }
 
@@ -144,18 +175,13 @@ func TestServeHandleReview(t *testing.T) {
 	srv, _ := newTestFlashServer(t)
 	pushDeckToServer(t, srv, "testdeck", "Q\nA\n")
 
-	dueReq := authRequest(t, "GET", srv.URL+"/decks/testdeck/cards/due", nil, "")
-	dueResp := do(t, dueReq)
-	var cards []CardState
-	json.NewDecoder(dueResp.Body).Decode(&cards)
-	dueResp.Body.Close()
+	n := getNext(t, srv, "testdeck")
 
 	body, _ := json.Marshal(reviewRequest{
-		CardID:        cards[0].ID,
+		CardID:        n.Card.ID,
 		Correct:       true,
 		Accuracy:      0.9,
 		KeywordsScore: 1.0,
-		PaceSeconds:   86400.0,
 	})
 	req := authRequest(t, "POST", srv.URL+"/decks/testdeck/cards/review", body, "application/json")
 	resp := do(t, req)
@@ -169,6 +195,9 @@ func TestServeHandleReview(t *testing.T) {
 	if rr.IntervalDays == 0 {
 		t.Error("expected non-zero intervalDays")
 	}
+	if rr.Phase != "learning" || !rr.ReshowInSession {
+		t.Errorf("phase = %q reshow = %v, want learning card shown again this session", rr.Phase, rr.ReshowInSession)
+	}
 }
 
 func TestServeHandleReset(t *testing.T) {
@@ -176,13 +205,9 @@ func TestServeHandleReset(t *testing.T) {
 	pushDeckToServer(t, srv, "testdeck", "Q\nA\n")
 
 	// Submit a review first
-	dueReq := authRequest(t, "GET", srv.URL+"/decks/testdeck/cards/due", nil, "")
-	dueResp := do(t, dueReq)
-	var cards []CardState
-	json.NewDecoder(dueResp.Body).Decode(&cards)
-	dueResp.Body.Close()
+	n := getNext(t, srv, "testdeck")
 
-	body, _ := json.Marshal(reviewRequest{CardID: cards[0].ID, Correct: true, Accuracy: 1.0, KeywordsScore: 1.0, PaceSeconds: 86400.0})
+	body, _ := json.Marshal(reviewRequest{CardID: n.Card.ID, Correct: true, Accuracy: 1.0, KeywordsScore: 1.0})
 	reviewReq := authRequest(t, "POST", srv.URL+"/decks/testdeck/cards/review", body, "application/json")
 	do(t, reviewReq).Body.Close()
 
