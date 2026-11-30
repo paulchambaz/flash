@@ -67,13 +67,16 @@ Each card goes through two regimes, on its own.
 cards learned at the same time.  A failed card comes back after two other
 cards; after the first success it comes back after 1 minute, after the
 second after 10 minutes (it then leaves the working set so a new card can
-enter).  After *criterion* spaced successes the card is validated.
+enter).  After *criterion* spaced successes in a row the card is validated;
+a failure starts the run again.
 
 *Memorisation.* Validated cards follow a DSR model (difficulty, stability,
 retrievability; FSRS-6 form).  The next review is scheduled when the
 predicted probability of recall drops to *retention*, never later than
-*max_interval*.  A forgotten card goes back to the working set until one
-success.
+*max_interval*.  A forgotten card goes through the same acquisition as a new
+one (*criterion* spaced successes), then returns to the DSR model with at
+least the stability of a freshly validated card, so it never comes back
+within hours of a failure.
 
 A session never runs dry: once everything due is done, *flash* keeps going
 with early reviews (cards most at risk first) until you quit.  Early reviews

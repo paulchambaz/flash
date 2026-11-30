@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.res.ResourcesCompat
+import xyz.chambaz.flash.R
 import io.noties.markwon.Markwon
 import io.noties.markwon.MarkwonConfiguration
 import io.noties.markwon.RenderProps
@@ -41,6 +43,9 @@ private object FontColorTagHandler : SimpleTagHandler() {
     }
 }
 
+/** Reference text size; matches `bodyLarge` in the theme so it reads like the rest. */
+private const val REFERENCE_SP = 18f
+
 @Composable
 fun ReferenceView(
     reference: String,
@@ -49,10 +54,10 @@ fun ReferenceView(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val errorArgb = MaterialTheme.colorScheme.error.toArgb()
+    val errorArgb = CurrentErrorText.toArgb()
     val onBgArgb = MaterialTheme.colorScheme.onBackground.toArgb()
     val textSizePx = TypedValue.applyDimension(
-        TypedValue.COMPLEX_UNIT_SP, 14f, context.resources.displayMetrics
+        TypedValue.COMPLEX_UNIT_SP, REFERENCE_SP, context.resources.displayMetrics
     )
 
     val markwon = remember(context) {
@@ -82,13 +87,20 @@ fun ReferenceView(
         factory = { ctx ->
             TextView(ctx).apply {
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                textSize = 14f
-                setLineSpacing(0f, 1.6f)
+                textSize = REFERENCE_SP
+                setLineSpacing(0f, 1.5f)
+                ResourcesCompat.getFont(ctx, R.font.inter)?.let { typeface = it }
             }
         },
         update = { tv ->
             tv.setTextColor(onBgArgb)
             markwon.setMarkdown(tv, md)
+            // Markwon's movement method makes the view focusable, and Android then
+            // paints a grey default focus highlight over the whole paragraph.
+            tv.isFocusable = false
+            tv.isFocusableInTouchMode = false
+            tv.defaultFocusHighlightEnabled = false
+            tv.highlightColor = android.graphics.Color.TRANSPARENT
         },
         modifier = modifier,
     )
@@ -111,7 +123,7 @@ private fun buildMarkdown(
                 val kw = token.substring(2, token.length - 2)
                 val score = partialRatio(normalizeText(kw), normAnswer)
                 if (score >= threshold) sb.append("<b>$kw</b>")
-                else sb.append("<font color=\"$errorHex\">$kw</font>")
+                else sb.append("<u><font color=\"$errorHex\">$kw</font></u>")
             }
         }
         last = match.range.last + 1

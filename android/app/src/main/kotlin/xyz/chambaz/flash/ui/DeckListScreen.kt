@@ -1,15 +1,17 @@
 package xyz.chambaz.flash.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.ShowChart
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ShowChart
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -25,73 +27,86 @@ fun DeckListScreen(
     onStats: () -> Unit,
     onSettings: () -> Unit,
 ) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        "Flash",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontFeatureSettings = "smcp",
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = CurrentAccent,
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    titleContentColor = CurrentAccent,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                actions = {
-                    IconButton(onClick = onStats) {
-                        Icon(Icons.Default.ShowChart, contentDescription = "Stats")
-                    }
-                    IconButton(onClick = onSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
-                },
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(scheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = Space.s4, end = Space.s2, top = Space.s3),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Flash",
+                style = MaterialTheme.typography.headlineMedium,
+                color = scheme.onBackground,
+                modifier = Modifier.weight(1f),
             )
-        },
-    ) { padding ->
+            IconButton(onClick = onStats) {
+                Icon(Icons.Outlined.ShowChart, contentDescription = "Stats", tint = Ink.secondary)
+            }
+            IconButton(onClick = onSettings) {
+                Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = Ink.secondary)
+            }
+        }
+
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = onRefresh,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = Modifier.fillMaxSize(),
         ) {
             if (decks.isEmpty() && !isRefreshing) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    Text("No decks on server", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("No decks on server", style = MaterialTheme.typography.bodyMedium, color = Ink.tertiary)
                 }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(decks) { deck ->
-                        val hasDue = deck.due > 0
-                        ListItem(
-                            headlineContent = {
-                                Text(
-                                    deck.name,
-                                    color = if (hasDue) MaterialTheme.colorScheme.onBackground
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                            supportingContent = {
-                                Text(
-                                    "${deck.due} due / ${deck.total} total",
-                                    color = if (hasDue) CurrentAccent
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                            modifier = Modifier.clickable(enabled = hasDue) { onDeckSelected(deck) },
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    itemsIndexed(decks) { i, deck ->
+                        if (i > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = Space.s4),
+                                thickness = 1.dp,
+                                color = scheme.onBackground.copy(alpha = 0.10f),
+                            )
+                        }
+                        DeckRow(deck, onClick = { onDeckSelected(deck) })
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * A deck row: the name and the number due on the right, always the same
+ * height. The accent means "act now"; zero fades out.
+ */
+@Composable
+private fun DeckRow(deck: DeckItem, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = 72.dp)
+            .padding(horizontal = Space.s4, vertical = Space.s3),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            deck.name,
+            style = MaterialTheme.typography.titleLarge,
+            color = scheme.onBackground,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            "${deck.due}",
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
+            color = if (deck.due > 0) CurrentAccent else Ink.faint,
+        )
     }
 }

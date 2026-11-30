@@ -441,3 +441,60 @@ func TestMigrateV3FromHalfLifeModel(t *testing.T) {
 		t.Errorf("due date changed: %v, want %v", old.DueDate, due)
 	}
 }
+
+// The working set is derived from each card's stored state, so closing and
+// reopening the database must give back the same session.
+func TestWorkingSetSurvivesReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "deck.db")
+	db, err := openDB(path, defaultParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cards []Card
+	for _, c := range []string{"A", "B", "C", "D", "E", "F"} {
+		cards = append(cards, Card{Concept: c, Reference: "ref " + c})
+	}
+	if err := db.syncCards("deck", cards); err != nil {
+		t.Fatal(err)
+	}
+	// Answer five cards, mixing failures and successes.
+	for i := 0; i < 5; i++ {
+		n, err := db.next("deck")
+		if err != nil || n.Card == nil {
+			t.Fatalf("next: %v", err)
+		}
+		if _, err := db.submitReview(n.Card.ID, i%2 == 1, 0.9, 0.9); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := db.next("deck")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turnBefore, _ := db.deckTurn("deck")
+	if err := db.close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db2, err := openDB(path, defaultParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.close()
+	after, err := db2.next("deck")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Card == nil || before.Card == nil || after.Card.ID != before.Card.ID || after.Source != before.Source {
+		t.Errorf("next card changed across reopen: %+v -> %+v", before, after)
+	}
+	if after.Counts != before.Counts {
+		t.Errorf("counts changed across reopen: %+v -> %+v", before.Counts, after.Counts)
+	}
+	if after.Counts.Working > after.Counts.WorkingMax {
+		t.Errorf("working set %d exceeds max %d", after.Counts.Working, after.Counts.WorkingMax)
+	}
+	if turn, _ := db2.deckTurn("deck"); turn != turnBefore {
+		t.Errorf("turn = %d, want %d", turn, turnBefore)
+	}
+}

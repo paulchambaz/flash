@@ -163,6 +163,7 @@ class MainActivity : AppCompatActivity() {
                         onSettings = { screen = Screen.Settings },
                     )
                     Screen.Study -> StudyScreen(
+                        deckName = studyDeck,
                         next = current,
                         questionKey = questionKey,
                         state = studyState,
