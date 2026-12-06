@@ -18,7 +18,7 @@
         flash = pkgs.buildGoModule {
           pname = "flash";
           version = "0.1.0";
-          src = ./cli;
+          src = ./.;
           vendorHash = "sha256-4e+UHBy4w9HOIE4aqpeSh1d9YhOAE2W/t1HMCHtAnqU=";
           meta = {
             description = "Spaced-repetition flashcard CLI";

@@ -12,12 +12,12 @@ run *ARGS:
   for arg in {{ ARGS }}; do
     [[ -e "$arg" ]] && args+=("$(realpath "$arg")") || args+=("$arg")
   done
-  cd cli && go run . $config "${args[@]}"
+  go run ./cmd/flash $config "${args[@]}"
 
 # Regenerate the web UI templates and stylesheet (commit the result)
 web:
-  cd cli && templ generate
-  cd cli/web && tailwindcss -i input.css -o assets/app.css --minify
+  cd cmd/flash && templ generate
+  cd cmd/flash/web && tailwindcss -i input.css -o assets/app.css --minify
 
 # Build a debug APK
 build-android:

@@ -1,0 +1,547 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"strconv"
+
+	"github.com/paulchambaz/flash/cmd/flash/web/components/button"
+	"github.com/paulchambaz/flash/cmd/flash/web/components/textarea"
+)
+
+// Prefs are the per-browser settings, the same as in the Android app.
+type Prefs struct {
+	Theme     string // light, dark or black
+	Accent    int    // index in the app's accent colors
+	Threshold float64
+}
+
+const (
+	DefaultTheme  = "black"
+	DefaultAccent = 6
+	Accents       = 9
+)
+
+type prefsKey struct{}
+
+// WithPrefs makes the preferences available to the templates.
+func WithPrefs(ctx context.Context, p Prefs) context.Context {
+	return context.WithValue(ctx, prefsKey{}, p)
+}
+
+func prefs(ctx context.Context) Prefs {
+	if p, ok := ctx.Value(prefsKey{}).(Prefs); ok {
+		return p
+	}
+	return Prefs{Theme: DefaultTheme, Accent: DefaultAccent, Threshold: 0.7}
+}
+
+type Deck struct {
+	Name        string
+	Total       int
+	Due         int
+	New         int
+	Learning    int
+	ReviewCount int
+	SuccessRate float64
+	Stability   float64
+	LastReview  string
+}
+
+type Totals struct {
+	Cards       int
+	Due         int
+	New         int
+	Learning    int
+	ReviewCount int
+	SuccessRate float64
+}
+
+func totals(decks []Deck) (t Totals) {
+	success := 0.0
+	for _, d := range decks {
+		t.Cards += d.Total
+		t.Due += d.Due
+		t.New += d.New
+		t.Learning += d.Learning
+		t.ReviewCount += d.ReviewCount
+		success += d.SuccessRate * float64(d.ReviewCount)
+	}
+	if t.ReviewCount > 0 {
+		t.SuccessRate = success / float64(t.ReviewCount)
+	}
+	return t
+}
+
+type Count struct {
+	N     int
+	Label string
+}
+
+type Question struct {
+	Deck      string
+	CardID    int64
+	Reps      int
+	Concept   string
+	Counts    []Count
+	Early     bool
+	Stage     string
+	Step      int
+	Criterion int // 0 when the card is not in acquisition
+}
+
+type Verdict struct {
+	Deck      string
+	Concept   string
+	Correct   bool
+	Note      string
+	Answer    string
+	Reference string // sanitised HTML
+}
+
+type Day struct {
+	Date  string
+	Done  int
+	Due   int
+	Level int // 0..4
+}
+
+// deckURL builds /study/{deck} and /manage/{deck} links. /decks is the API.
+func deckURL(section, name, suffix string) templ.SafeURL {
+	return templ.SafeURL("/" + section + "/" + url.PathEscape(name) + suffix)
+}
+
+const (
+	iconButton  = "flex size-9 items-center justify-center rounded-lg text-ink-2 transition-colors hover:bg-surface hover:text-foreground"
+	menuButton  = "block w-full px-4 py-2 text-left text-sm hover:bg-foreground/5"
+	navLink     = "rounded-lg px-3 py-1.5 text-sm font-medium text-ink-2 transition-colors hover:bg-surface hover:text-foreground aria-[current=page]:bg-surface aria-[current=page]:text-foreground"
+	panel       = "rounded-xl border"
+	themeChoice = "block rounded-lg border border-faint px-5 py-2 text-sm font-medium text-ink-2 hover:text-foreground peer-checked:border-primary peer-checked:bg-primary/15 peer-checked:text-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring"
+	// columns of the deck table; narrow screens keep the name, due and actions
+	deckColumns = "grid grid-cols-[1fr_4rem_2.25rem] items-center gap-4 px-5 md:grid-cols-[1fr_5rem_5rem_5rem_5rem_8rem_2.25rem]"
+)
+
+templ icon(path string) {
+	<svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		<path d={ path }></path>
+	</svg>
+}
+
+const (
+	pathMore     = "M12 5h.01M12 12h.01M12 19h.01"
+	pathUpload   = "M12 16V4m-5 5 5-5 5 5M4 20h16"
+)
+
+templ navItem(href, label, section, current string) {
+	<a
+		class={ navLink }
+		href={ templ.SafeURL(href) }
+		if section == current {
+			aria-current="page"
+		}
+	>{ label }</a>
+}
+
+// layout is the page shell: a navigation bar over a centered column.
+templ layout(title, section string) {
+	<!DOCTYPE html>
+	<html lang="en" data-theme={ prefs(ctx).Theme } data-accent={ strconv.Itoa(prefs(ctx).Accent) }>
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false}'/>
+			<title>{ title } - flash</title>
+			<link rel="preload" href="/assets/inter.ttf" as="font" type="font/ttf" crossorigin/>
+			<link rel="stylesheet" href="/assets/temml/temml.css"/>
+			<link rel="stylesheet" href="/assets/app.css"/>
+			<script src="/assets/htmx.min.js" defer></script>
+			<script src="/assets/app.js" defer></script>
+		</head>
+		<body class="font-sans antialiased">
+			<header class="border-b">
+				<nav class="mx-auto flex h-14 max-w-5xl items-center gap-1 px-4 sm:px-6">
+					<a class="mr-auto text-xl font-semibold tracking-tight" href="/">Flash</a>
+					@navItem("/", "Decks", "decks", section)
+					@navItem("/stats", "Stats", "stats", section)
+					@navItem("/settings", "Settings", "settings", section)
+				</nav>
+			</header>
+			<main class="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+				{ children... }
+			</main>
+		</body>
+	</html>
+}
+
+templ pageTitle(title string) {
+	<h1 class="text-[28px] leading-[34px] font-semibold tracking-tight">{ title }</h1>
+}
+
+templ uploadForm() {
+	<form method="post" action="/upload" enctype="multipart/form-data">
+		<label class={ button.Variants(button.Props{Size: button.SizeLg}), "cursor-pointer gap-2 px-4 has-focus-visible:ring-3" } title="Uploading a deck again restarts edited cards and removes missing ones.">
+			@icon(pathUpload)
+			Upload deck
+			<input class="sr-only" type="file" name="deck" accept=".md" required data-autosubmit/>
+		</label>
+	</form>
+}
+
+templ Decks(decks []Deck, errorMessage string) {
+	@layout("Decks", "decks") {
+		<div class="flex flex-wrap items-end justify-between gap-4">
+			<div>
+				@pageTitle("Decks")
+				if len(decks) > 0 {
+					<p class="mt-1 text-sm text-ink-3">{ fmt.Sprintf("%d due out of %d cards", totals(decks).Due, totals(decks).Cards) }</p>
+				}
+			</div>
+			@uploadForm()
+		</div>
+		if errorMessage != "" {
+			<p class="mt-4 text-destructive" role="alert">{ errorMessage }</p>
+		}
+		if len(decks) == 0 {
+			<div class="mt-8 rounded-xl border border-dashed py-20 text-center">
+				<p class="text-ink-2">No decks on server</p>
+				<p class="label mt-1">Upload a .md file: its name becomes the deck name.</p>
+			</div>
+		} else {
+			<div class={ panel, "mt-8" }>
+				<div class={ deckColumns, "label border-b py-3" }>
+					<span>Deck</span>
+					<span class="text-right">Due</span>
+					<span class="hidden text-right md:block">New</span>
+					<span class="hidden text-right md:block">Learning</span>
+					<span class="hidden text-right md:block">Cards</span>
+					<span class="hidden text-right md:block">Last review</span>
+					<span></span>
+				</div>
+				<ul class="divide-y">
+					for _, d := range decks {
+						@deckRow(d)
+					}
+				</ul>
+			</div>
+			<p class="label mt-3">Uploading a deck again restarts edited cards and removes missing ones.</p>
+		}
+	}
+}
+
+// deckRow: the whole row opens the deck. The accent on "due" means "act now".
+templ deckRow(d Deck) {
+	<li class={ deckColumns, "relative min-h-16 tabular-nums transition-colors last:rounded-b-xl hover:bg-surface" }>
+		<a class="truncate font-medium after:absolute after:inset-0" href={ deckURL("study", d.Name, "") }>{ d.Name }</a>
+		<span class={ "text-right font-semibold", templ.KV("text-primary", d.Due > 0), templ.KV("text-faint", d.Due == 0) }>{ strconv.Itoa(d.Due) }</span>
+		<span class="hidden text-right text-ink-2 md:block">{ strconv.Itoa(d.New) }</span>
+		<span class="hidden text-right text-ink-2 md:block">{ strconv.Itoa(d.Learning) }</span>
+		<span class="hidden text-right text-ink-2 md:block">{ strconv.Itoa(d.Total) }</span>
+		<span class="hidden text-right text-sm text-ink-3 md:block">
+			if d.LastReview == "" {
+				never
+			} else {
+				{ d.LastReview }
+			}
+		</span>
+		<details class="relative" data-menu>
+			<summary class={ iconButton, "relative z-10 list-none [&::-webkit-details-marker]:hidden" } aria-label={ "Manage " + d.Name }>
+				@icon(pathMore)
+			</summary>
+			<div class="enter absolute top-10 right-0 z-20 w-44 overflow-hidden rounded-xl border bg-background py-1 shadow-xl">
+				<form method="post" action={ deckURL("manage", d.Name, "/reset") } data-confirm={ "Reset all progress on " + d.Name + "?" }>
+					<button class={ menuButton } type="submit">Reset progress</button>
+				</form>
+				<form method="post" action={ deckURL("manage", d.Name, "/delete") } data-confirm={ "Delete " + d.Name + " and its history?" }>
+					<button class={ menuButton, "text-destructive" } type="submit">Delete deck</button>
+				</form>
+			</div>
+		</details>
+	</li>
+}
+
+// studyHeader: a breadcrumb on the left, the counts that are not zero on the right.
+templ studyHeader(deck string, counts []Count, early bool) {
+	<div class="flex min-h-8 flex-wrap items-center justify-between gap-3">
+		<p class="min-w-0 truncate text-sm">
+			<a class="text-ink-3 hover:text-foreground" href="/" data-back>Decks</a>
+			<span class="mx-2 text-faint">/</span>
+			<span class="font-medium">{ deck }</span>
+		</p>
+		<p class="flex gap-2 text-[13px] text-ink-2 tabular-nums">
+			if early {
+				<span class="rounded-full bg-surface px-3 py-1">early review</span>
+			} else {
+				for _, c := range counts {
+					if c.N > 0 {
+						<span class="rounded-full bg-surface px-3 py-1">{ fmt.Sprintf("%d %s", c.N, c.Label) }</span>
+					}
+				}
+			}
+		</p>
+	</div>
+}
+
+templ Study(q Question) {
+	@layout(q.Deck, "decks") {
+		<div id="study" class="enter mx-auto max-w-3xl">
+			@studyHeader(q.Deck, q.Counts, q.Early)
+			<div class={ panel, "mt-4 p-6 sm:p-10" }>
+				<div class="flex items-center gap-2">
+					if q.Criterion > 0 {
+						<span class="flex gap-[3px]">
+							for i := range q.Criterion {
+								<span class={ "h-[3px] w-3.5 rounded-sm", templ.KV("bg-primary", i < q.Step), templ.KV("bg-faint", i >= q.Step) }></span>
+							}
+						</span>
+					}
+					<span class="text-[11px] font-semibold tracking-[0.1em] text-ink-3 uppercase">{ q.Stage }</span>
+				</div>
+				<h1 class="mt-3 text-[32px] leading-10 font-semibold tracking-tight break-words">{ q.Concept }</h1>
+				<form class="mt-8" hx-post={ string(deckURL("study", q.Deck, "/answer")) } hx-target="#study" hx-swap="outerHTML" hx-sync="this:drop" hx-disabled-elt="find button">
+					<input type="hidden" name="card_id" value={ fmt.Sprint(q.CardID) }/>
+					<input type="hidden" name="reps" value={ fmt.Sprint(q.Reps) }/>
+					@textarea.Textarea(textarea.Props{
+						ID:          "answer",
+						Name:        "answer",
+						Placeholder: "Your answer...",
+						Rows:        4,
+						Class:       "max-h-80 min-h-32 p-4 text-lg md:text-lg",
+						Attributes:  templ.Attributes{"autofocus": true, "required": true, "aria-label": "Answer"},
+					})
+					<p id="answer-error" class="mt-3 text-sm text-destructive empty:hidden" role="alert"></p>
+					<div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+						<p class="label hidden sm:block">
+							@key("Enter")
+							to submit
+							<span class="mx-1"></span>
+							@key("Shift")
+							@key("Enter")
+							{ "for a new line" }
+						</p>
+						@button.Button(button.Props{Type: button.TypeSubmit, Size: button.SizeLg, Class: "ml-auto min-w-32"}) {
+							<span class="idle">Submit</span>
+							<span class="busy">Evaluating...</span>
+						}
+					</div>
+				</form>
+			</div>
+		</div>
+	}
+}
+
+templ key(name string) {
+	<kbd class="rounded border bg-surface px-1.5 py-0.5 font-sans text-[11px] text-ink-2">{ name }</kbd>
+}
+
+templ continueBar(deck string) {
+	<div class="mt-6 flex items-center justify-end gap-4">
+		<p class="label hidden sm:block">
+			@key("Enter")
+			to continue
+		</p>
+		@button.Button(button.Props{Href: string(deckURL("study", deck, "")), Size: button.SizeLg, Class: "min-w-32", Attributes: templ.Attributes{"autofocus": true}}) {
+			Continue
+		}
+	</div>
+}
+
+// Result replaces #study once an answer has been graded: the answer and the
+// reference sit side by side on wide screens.
+templ Result(v Verdict) {
+	<div id="study" class="enter mx-auto max-w-3xl">
+		@studyHeader(v.Deck, nil, false)
+		<div class={ panel, "mt-4" }>
+			<div class="flex flex-wrap items-center justify-between gap-4 border-b p-6">
+				<h1 class="min-w-0 text-2xl font-semibold break-words">{ v.Concept }</h1>
+				<div class="flex items-center gap-3">
+					<span class={ "h-10 w-1 rounded-sm", templ.KV("bg-success", v.Correct), templ.KV("bg-destructive", !v.Correct) }></span>
+					<div>
+						<p class={ "text-xl leading-6 font-semibold", templ.KV("text-success", v.Correct), templ.KV("text-destructive", !v.Correct) }>
+							if v.Correct {
+								Correct
+							} else {
+								Missed
+							}
+						</p>
+						<p class="label text-ink-2">{ v.Note }</p>
+					</div>
+				</div>
+			</div>
+			<div class="grid lg:grid-cols-5">
+				<section class="border-b p-6 lg:col-span-2 lg:border-r lg:border-b-0">
+					<h2 class="label">You</h2>
+					<p class="mt-3 text-[17px] leading-[26px] break-words whitespace-pre-wrap text-ink-2">{ v.Answer }</p>
+				</section>
+				<section class="min-w-0 p-6 lg:col-span-3">
+					<h2 class="label">Reference</h2>
+					<div class="md mt-3">
+						@templ.Raw(v.Reference)
+					</div>
+				</section>
+			</div>
+		</div>
+		@continueBar(v.Deck)
+	</div>
+}
+
+// Stale replaces #study when the card was already answered elsewhere.
+templ Stale(deck string) {
+	<div id="study" class="enter mx-auto max-w-3xl">
+		@studyHeader(deck, nil, false)
+		<p class={ panel, "mt-4 p-6 text-ink-2" }>This card was already answered. Nothing was recorded.</p>
+		@continueBar(deck)
+	</div>
+}
+
+templ Message(title, message string) {
+	@layout(title, "") {
+		@pageTitle(title)
+		<p class="mt-6 text-ink-2">{ message }</p>
+		<p class="mt-4"><a class="text-primary hover:underline" href="/" data-back>Back to decks</a></p>
+	}
+}
+
+templ Stats(decks []Deck, days []Day, months []string) {
+	@layout("Stats", "stats") {
+		@pageTitle("Stats")
+		<dl class="mt-8 grid grid-cols-2 gap-4 md:grid-cols-4">
+			@tile("Cards", strconv.Itoa(totals(decks).Cards))
+			@tile("Due", strconv.Itoa(totals(decks).Due))
+			@tile("Learning", strconv.Itoa(totals(decks).Learning))
+			if totals(decks).ReviewCount > 0 {
+				@tile("Recent success", fmt.Sprintf("%.0f%%", totals(decks).SuccessRate*100))
+			} else {
+				@tile("Recent success", "-")
+			}
+		</dl>
+		<section class={ panel, "mt-4 p-5" }>
+			<h2 class="font-medium">Activity</h2>
+			// One column per week; right-to-left scrolling shows the latest first.
+			<div class="mt-4 overflow-x-auto" dir="rtl">
+				<div class="min-w-[44rem]" dir="ltr">
+					<div class="label mb-1 grid auto-cols-fr grid-flow-col gap-[3px]">
+						for _, m := range months {
+							<span class="w-0 whitespace-nowrap">{ m }</span>
+						}
+					</div>
+					<div class="grid auto-cols-fr grid-flow-col grid-rows-7 gap-[3px]">
+						for _, d := range days {
+							<span class="aspect-square overflow-hidden rounded-[2px] bg-foreground/7" title={ fmt.Sprintf("%s: %d / %d", d.Date, d.Done, d.Due) }>
+								<span class={ "block size-full", levelClass(d.Level) }></span>
+							</span>
+						}
+					</div>
+				</div>
+			</div>
+			<div class="label mt-3 flex items-center justify-end gap-1">
+				<span class="mr-1">Less</span>
+				<span class="size-3 rounded-[2px] bg-foreground/7"></span>
+				for level := 1; level <= 4; level++ {
+					<span class={ "size-3 rounded-[2px]", levelClass(level) }></span>
+				}
+				<span class="ml-1">More</span>
+			</div>
+		</section>
+		if len(decks) > 0 {
+			<section class={ panel, "mt-4 overflow-x-auto" }>
+				<table class="w-full text-sm tabular-nums">
+					<thead class="label border-b">
+						<tr class="[&>th]:px-5 [&>th]:py-3 [&>th]:text-right [&>th]:font-normal [&>th:first-child]:text-left">
+							<th>Deck</th>
+							<th>Cards</th>
+							<th>New</th>
+							<th>Learning</th>
+							<th>Due</th>
+							<th>Success (last 30)</th>
+							<th>Stability</th>
+						</tr>
+					</thead>
+					<tbody class="divide-y">
+						for _, d := range decks {
+							<tr class="[&>td]:px-5 [&>td]:py-3 [&>td]:text-right">
+								<td class="!text-left font-medium">{ d.Name }</td>
+								<td>{ strconv.Itoa(d.Total) }</td>
+								<td>{ strconv.Itoa(d.New) }</td>
+								<td>{ strconv.Itoa(d.Learning) }</td>
+								<td>{ strconv.Itoa(d.Due) }</td>
+								<td>
+									if d.ReviewCount > 0 {
+										{ fmt.Sprintf("%.0f%%", d.SuccessRate*100) }
+									} else {
+										-
+									}
+								</td>
+								<td class="whitespace-nowrap">{ fmt.Sprintf("%.1f d", d.Stability) }</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</section>
+		}
+	}
+}
+
+templ tile(label, value string) {
+	<div class={ panel, "flex flex-col-reverse p-5" }>
+		<dt class="label">{ label }</dt>
+		<dd class="text-[28px] leading-[34px] font-medium tabular-nums">{ value }</dd>
+	</div>
+}
+
+func levelClass(level int) string {
+	return [...]string{"", "bg-primary/25", "bg-primary/50", "bg-primary/75", "bg-primary"}[level]
+}
+
+// settingsRow: what the setting is on the left, its control on the right.
+templ settingsRow(title, help string) {
+	<div class="grid gap-4 p-6 md:grid-cols-[16rem_1fr] md:gap-8">
+		<div>
+			<h2 class="font-medium">{ title }</h2>
+			<p class="label mt-1">{ help }</p>
+		</div>
+		<div>
+			{ children... }
+		</div>
+	</div>
+}
+
+templ Settings() {
+	@layout("Settings", "settings") {
+		@pageTitle("Settings")
+		<p class="mt-1 text-sm text-ink-3">Saved in this browser.</p>
+		<form method="post" action="/settings" class="mt-8">
+			<div class={ panel, "divide-y" }>
+			@settingsRow("Theme", "Background of the interface.") {
+				<fieldset class="flex flex-wrap gap-2" aria-label="Theme">
+					for _, theme := range [][2]string{{"light", "Light"}, {"dark", "Dark"}, {"black", "Black"}} {
+						<label class="cursor-pointer">
+							<input class="peer sr-only" type="radio" name="theme" value={ theme[0] } checked?={ prefs(ctx).Theme == theme[0] } data-autosubmit/>
+							<span class={ themeChoice }>{ theme[1] }</span>
+						</label>
+					}
+				</fieldset>
+			}
+			@settingsRow("Accent color", "Buttons, due counts and activity.") {
+				<fieldset class="flex flex-wrap gap-3" aria-label="Accent color">
+					for i := range Accents {
+						<label class="cursor-pointer">
+							<input class="peer sr-only" type="radio" name="accent" value={ strconv.Itoa(i) } checked?={ prefs(ctx).Accent == i } aria-label={ fmt.Sprintf("Accent %d", i+1) } data-autosubmit/>
+							<span class="swatch block size-8 rounded-full ring-offset-2 ring-offset-background peer-checked:ring-2 peer-checked:ring-foreground peer-focus-visible:ring-2 peer-focus-visible:ring-ring" data-accent={ strconv.Itoa(i) }></span>
+						</label>
+					}
+				</fieldset>
+			}
+			@settingsRow("Success threshold", "Minimum score for an answer to count as correct.") {
+				<div class="flex max-w-md items-center gap-4">
+					<input id="threshold" class="slider flex-1" style={ fmt.Sprintf("--value: %.0f%%", prefs(ctx).Threshold*100) } type="range" name="threshold" min="0" max="1" step="0.01" value={ fmt.Sprintf("%.2f", prefs(ctx).Threshold) } aria-label="Success threshold" data-autosubmit/>
+					<output id="threshold-value" class="w-12 text-right text-primary tabular-nums">{ fmt.Sprintf("%.2f", prefs(ctx).Threshold) }</output>
+				</div>
+			}
+			</div>
+			<noscript>
+				<button class="p-6" type="submit">Save</button>
+			</noscript>
+		</form>
+	}
+}
