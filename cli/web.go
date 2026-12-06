@@ -55,7 +55,7 @@ const (
 
 // parsePrefs reads preferences from cookies or a form, ignoring bad values.
 func (s *flashServer) parsePrefs(value func(string) string) web.Prefs {
-	p := web.Prefs{Theme: web.DefaultTheme, Accent: web.DefaultAccent, Threshold: s.evalCfg.threshold}
+	p := web.Prefs{Theme: web.DefaultTheme, Accent: web.DefaultAccent, Threshold: s.evalCfg.Threshold}
 	switch v := value(cookieTheme); v {
 	case "light", "dark", "black":
 		p.Theme = v
@@ -125,7 +125,7 @@ func webError(w http.ResponseWriter, r *http.Request, status int, err error) {
 func (s *flashServer) webDeck(next func(http.ResponseWriter, *http.Request, string, *DB)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		deck := r.PathValue("deck")
-		if !validDeckName(deck) || !s.deckExists(deck) {
+		if !ValidDeckName(deck) || !s.deckExists(deck) {
 			webError(w, r, http.StatusNotFound, errors.New("deck not found"))
 			return
 		}
@@ -163,7 +163,7 @@ func (s *flashServer) webUpload(w http.ResponseWriter, r *http.Request) {
 	defer file.Close()
 
 	deck := deckNameFromPath(header.Filename)
-	if filepath.Ext(header.Filename) != ".md" || !validDeckName(deck) {
+	if filepath.Ext(header.Filename) != ".md" || !ValidDeckName(deck) {
 		fail("The deck must be a .md file with a plain name.")
 		return
 	}
@@ -181,7 +181,7 @@ func (s *flashServer) webUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *flashServer) webReset(w http.ResponseWriter, r *http.Request, deck string, db *DB) {
-	if err := db.resetDeck(deck); err != nil {
+	if err := db.Reset(deck); err != nil {
 		webError(w, r, http.StatusInternalServerError, err)
 		return
 	}
@@ -197,7 +197,7 @@ func (s *flashServer) webDelete(w http.ResponseWriter, r *http.Request, deck str
 }
 
 func (s *flashServer) webStudy(w http.ResponseWriter, r *http.Request, deck string, db *DB) {
-	n, err := db.next(deck)
+	n, err := db.Next(deck)
 	if err != nil {
 		webError(w, r, http.StatusInternalServerError, err)
 		return
@@ -213,10 +213,10 @@ func (s *flashServer) webStudy(w http.ResponseWriter, r *http.Request, deck stri
 		Reps:    n.Card.Reps,
 		Concept: n.Card.Concept,
 		Counts:  []web.Count{{N: c.New, Label: "new"}, {N: c.Learning, Label: "learning"}, {N: c.Due, Label: "due"}},
-		Early:   n.Source == sourceEarly,
+		Early:   n.Source == SourceEarly,
 		Stage:   n.Card.Phase.String(),
 	}
-	if acquiring(*n.Card) {
+	if Acquiring(*n.Card) {
 		q.Criterion = n.Criterion
 		q.Step = n.Card.Step
 	}
@@ -244,7 +244,7 @@ func (s *flashServer) webAnswer(w http.ResponseWriter, r *http.Request, deck str
 
 	// current reports whether the card is still the one that was asked.
 	current := func() (CardState, bool) {
-		card, err := db.getCard(id)
+		card, err := db.GetCard(id)
 		return card, err == nil && card.Deck == deck && card.Reps == reps
 	}
 	card, ok := current()
@@ -254,8 +254,8 @@ func (s *flashServer) webAnswer(w http.ResponseWriter, r *http.Request, deck str
 	}
 
 	cfg := s.evalCfg
-	cfg.threshold = s.prefs(r).Threshold
-	result, err := newEvaluator(cfg).evaluate(card.Concept, card.Reference, answer)
+	cfg.Threshold = s.prefs(r).Threshold
+	result, err := NewEvaluator(cfg).Grade_(card.Concept, card.Reference, answer)
 	if err != nil {
 		log.Printf("web: eval: %v", err)
 		fail("Could not grade: " + err.Error())
@@ -268,25 +268,25 @@ func (s *flashServer) webAnswer(w http.ResponseWriter, r *http.Request, deck str
 		render(w, r, http.StatusOK, web.Stale(deck))
 		return
 	}
-	sr, err := db.submitReview(id, result.correct, result.accuracy, result.keywordsScore)
+	sr, err := db.SubmitReview(id, result.Correct, result.Accuracy, result.KeywordsScore)
 	if err != nil {
 		fail("Could not save the review: " + err.Error())
 		return
 	}
 
-	reference, err := renderReference(card.Reference, answer, cfg.threshold)
+	reference, err := RenderReference(card.Reference, answer, cfg.Threshold)
 	if err != nil {
 		log.Printf("web: render reference: %v", err)
 		reference = templ.EscapeString(card.Reference)
 	}
-	note := "next review in " + formatInterval(sr.intervalDays)
-	if sr.inSession {
-		note = fmt.Sprintf("again in ~%d cards", minLag)
+	note := "next review in " + formatInterval(sr.IntervalDays)
+	if sr.InSession {
+		note = fmt.Sprintf("again in ~%d cards", MinLag)
 	}
 	render(w, r, http.StatusOK, web.Result(web.Verdict{
 		Deck:      deck,
 		Concept:   card.Concept,
-		Correct:   result.correct,
+		Correct:   result.Correct,
 		Note:      note,
 		Answer:    answer,
 		Reference: reference,
@@ -305,7 +305,7 @@ func (s *flashServer) deckSummaries() ([]web.Deck, error) {
 		if err != nil {
 			return nil, err
 		}
-		st, err := db.deckStats(item.Name)
+		st, err := db.Stats(item.Name)
 		if err != nil {
 			return nil, err
 		}

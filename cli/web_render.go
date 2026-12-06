@@ -14,10 +14,10 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-// renderReference turns a card reference into HTML for the browser: markdown,
+// RenderReference turns a card reference into HTML for the browser: markdown,
 // $math$ as MathML, and **keywords** marked as found or missed in the answer.
 // Raw HTML is escaped, except <font color="..."> which decks may use.
-func renderReference(reference, answer string, threshold float64) (string, error) {
+func RenderReference(reference, answer string, threshold float64) (string, error) {
 	// Without the HTML block parser, a line starting with a tag stays a
 	// paragraph and goes through the RawHTML renderer below.
 	var blocks []util.PrioritizedValue
@@ -36,7 +36,7 @@ func renderReference(reference, answer string, threshold float64) (string, error
 		goldmark.WithRendererOptions(
 			html.WithHardWraps(),
 			renderer.WithNodeRenderers(util.Prioritized(&cardRenderer{
-				answer:    normalizeText(answer),
+				answer:    NormalizeText(answer),
 				threshold: threshold,
 			}, 100)),
 		),
@@ -62,7 +62,7 @@ func (r *cardRenderer) emphasis(w util.BufWriter, source []byte, n ast.Node, ent
 	open, end := "<em>", "</em>"
 	if n.(*ast.Emphasis).Level == 2 {
 		class := "kw-ok"
-		if partialRatio(normalizeText(plainText(n, source)), r.answer) < r.threshold {
+		if PartialRatio(NormalizeText(plainText(n, source)), r.answer) < r.threshold {
 			class = "kw-miss"
 		}
 		open, end = `<strong class="`+class+`">`, "</strong>"

@@ -27,31 +27,31 @@ const (
 )
 
 type evalDoneMsg struct {
-	result evalResult
+	result EvalResult
 	err    error
 }
 
 type nextMsg struct {
-	next nextCard
+	next Next
 	err  error
 }
 
 type model struct {
 	deckName string
-	cur      nextCard
+	cur      Next
 	state    uiState
 	textarea textarea.Model
 	spinner  spinner.Model
-	result   *evalResult
-	sched    *schedResult
+	result   *EvalResult
+	sched    *Schedule
 	err      error
 	width    int
 	height   int
-	ev       *evaluator
+	ev       *Evaluator
 	st       store
 }
 
-func newModel(deckName string, first nextCard, ev *evaluator, st store) model {
+func newModel(deckName string, first Next, ev *Evaluator, st store) model {
 	ta := textarea.New()
 	ta.Placeholder = "Your answer..."
 	ta.Focus()
@@ -109,7 +109,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.result = &msg.result
-		sr, err := m.st.submitReview(m.cur.Card.ID, msg.result.correct, msg.result.accuracy, msg.result.keywordsScore)
+		sr, err := m.st.SubmitReview(m.cur.Card.ID, msg.result.Correct, msg.result.Accuracy, msg.result.KeywordsScore)
 		if err != nil {
 			m.err = err
 			return m, nil
@@ -179,14 +179,14 @@ func (m model) updateResult(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m model) doEvaluate(concept, reference, answer string) tea.Cmd {
 	return func() tea.Msg {
-		result, err := m.ev.evaluate(concept, reference, answer)
+		result, err := m.ev.Grade_(concept, reference, answer)
 		return evalDoneMsg{result: result, err: err}
 	}
 }
 
 func (m model) fetchNext() tea.Cmd {
 	return func() tea.Msg {
-		n, err := m.st.next(m.deckName)
+		n, err := m.st.Next(m.deckName)
 		return nextMsg{next: n, err: err}
 	}
 }
@@ -257,7 +257,7 @@ func (m model) header() string {
 		line = fmt.Sprintf("working %d/%d - ", c.Working, c.WorkingMax) + line
 	}
 	h := m.center(styleMeta.Render(line))
-	if m.cur.Source == sourceEarly {
+	if m.cur.Source == SourceEarly {
 		h += "\n" + m.center(styleHint.Render("all caught up - early review"))
 	}
 	return h
@@ -266,13 +266,13 @@ func (m model) header() string {
 // stage describes where the card is in its life, in ASCII.
 func stage(c CardState, criterion int) string {
 	switch c.Phase {
-	case phaseLearning, phaseRelearning:
+	case PhaseLearning, PhaseRelearning:
 		if criterion <= 0 {
 			return c.Phase.String()
 		}
 		step := max(0, min(c.Step, criterion))
 		return fmt.Sprintf("%s [%s%s]", c.Phase, strings.Repeat("#", step), strings.Repeat("-", criterion-step))
-	case phaseReview:
+	case PhaseReview:
 		return "review"
 	default:
 		return "new"
@@ -346,15 +346,15 @@ func (m model) viewResult() string {
 
 	blocks := []string{m.header(), "", m.concept(), ""}
 	if m.result != nil {
-		if m.result.correct {
+		if m.result.Correct {
 			blocks = append(blocks, m.center(styleBadgeOK.Render("CORRECT")))
 		} else {
 			blocks = append(blocks, m.center(styleBadgeBad.Render("MISSED")))
 		}
 		if m.sched != nil {
-			note := "next review in " + formatInterval(m.sched.intervalDays)
-			if m.sched.inSession {
-				note = fmt.Sprintf("again in ~%d cards", minLag)
+			note := "next review in " + formatInterval(m.sched.IntervalDays)
+			if m.sched.InSession {
+				note = fmt.Sprintf("again in ~%d cards", MinLag)
 			}
 			blocks = append(blocks, m.center(styleMeta.Render(note)))
 		}
@@ -366,7 +366,7 @@ func (m model) viewResult() string {
 
 	var ref string
 	if m.result != nil {
-		ref = renderBoldMDEval(card.Reference, m.textarea.Value(), m.ev.cfg.threshold)
+		ref = renderBoldMDEval(card.Reference, m.textarea.Value(), m.ev.cfg.Threshold)
 	} else {
 		ref = renderBoldMD(card.Reference)
 	}
@@ -381,7 +381,7 @@ func (m model) section(label, body string) string {
 
 // renderBoldMD replaces **text** with terminal bold.
 func renderBoldMD(md string) string {
-	return boldRe.ReplaceAllStringFunc(md, func(match string) string {
+	return BoldRe.ReplaceAllStringFunc(md, func(match string) string {
 		return lipgloss.NewStyle().Bold(true).Inline(true).Render(match[2 : len(match)-2])
 	})
 }
@@ -389,10 +389,10 @@ func renderBoldMD(md string) string {
 // renderBoldMDEval replaces **text** with colored keywords:
 // present in answer → gray, absent → bold red.
 func renderBoldMDEval(md, userAnswer string, threshold float64) string {
-	normAnswer := normalizeText(userAnswer)
-	return boldRe.ReplaceAllStringFunc(md, func(match string) string {
+	normAnswer := NormalizeText(userAnswer)
+	return BoldRe.ReplaceAllStringFunc(md, func(match string) string {
 		kw := match[2 : len(match)-2]
-		if partialRatio(normalizeText(kw), normAnswer) >= threshold {
+		if PartialRatio(NormalizeText(kw), normAnswer) >= threshold {
 			return lipgloss.NewStyle().Foreground(colorMuted).Bold(true).Inline(true).Render(kw)
 		}
 		return lipgloss.NewStyle().Foreground(colorError).Bold(true).Inline(true).Render(kw)

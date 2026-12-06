@@ -135,14 +135,14 @@ func TestWrapLineEmpty(t *testing.T) {
 
 func renderModel(w, h int, state uiState) model {
 	card := &CardState{ID: 1, Concept: "Photosynthesis", Reference: "Plants turn **light** into **sugar** using chlorophyll, water and carbon dioxide, releasing oxygen as a by-product."}
-	m := newModel("bio", nextCard{Card: card, Counts: sessionCounts{New: 3, Learning: 4, Due: 12}}, &evaluator{}, nil)
+	m := newModel("bio", Next{Card: card, Counts: Counts{New: 3, Learning: 4, Due: 12}}, &Evaluator{}, nil)
 	m.width, m.height = w, h
 	m.textarea.SetWidth(m.column() - 4)
 	m.textarea.SetHeight(m.wantInput())
 	m.state = state
 	if state == stateResult {
-		m.result = &evalResult{correct: true, accuracy: 0.9}
-		m.sched = &schedResult{nextDue: time.Now().Add(48 * time.Hour)}
+		m.result = &EvalResult{Correct: true, Accuracy: 0.9}
+		m.sched = &Schedule{NextDue: time.Now().Add(48 * time.Hour)}
 	}
 	return m
 }
@@ -186,7 +186,7 @@ func TestResultShowsVerdictBeforeReference(t *testing.T) {
 
 func TestEarlyReviewNotice(t *testing.T) {
 	m := renderModel(100, 40, stateQuestion)
-	m.cur.Source = sourceEarly
+	m.cur.Source = SourceEarly
 	if !strings.Contains(m.View(), "early review") {
 		t.Error("early review notice missing")
 	}
@@ -217,8 +217,8 @@ func TestResultShowsYourAnswerBeforeReference(t *testing.T) {
 
 func TestMissedBadge(t *testing.T) {
 	m := renderModel(100, 40, stateResult)
-	m.result.correct = false
-	m.sched = &schedResult{inSession: true}
+	m.result.Correct = false
+	m.sched = &Schedule{InSession: true}
 	out := m.View()
 	if !strings.Contains(out, "MISSED") || !strings.Contains(out, "again in ~2 cards") {
 		t.Errorf("missing badge or retry note:\n%s", out)
@@ -230,11 +230,11 @@ func TestStage(t *testing.T) {
 		c    CardState
 		want string
 	}{
-		{CardState{Phase: phaseNew}, "new"},
-		{CardState{Phase: phaseLearning, Step: 1}, "learning [#--]"},
-		{CardState{Phase: phaseLearning, Step: 2}, "learning [##-]"},
-		{CardState{Phase: phaseRelearning, Step: 1}, "relearning [#--]"},
-		{CardState{Phase: phaseReview}, "review"},
+		{CardState{Phase: PhaseNew}, "new"},
+		{CardState{Phase: PhaseLearning, Step: 1}, "learning [#--]"},
+		{CardState{Phase: PhaseLearning, Step: 2}, "learning [##-]"},
+		{CardState{Phase: PhaseRelearning, Step: 1}, "relearning [#--]"},
+		{CardState{Phase: PhaseReview}, "review"},
 	}
 	for _, c := range cases {
 		if got := stage(c.c, 3); got != c.want {

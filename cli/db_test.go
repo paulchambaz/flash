@@ -9,11 +9,11 @@ import (
 
 func newTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := openDB(":memory:", defaultParams())
+	db, err := Open(":memory:", DefaultParams())
 	if err != nil {
 		t.Fatalf("openDB: %v", err)
 	}
-	t.Cleanup(func() { db.close() })
+	t.Cleanup(func() { db.Close() })
 	return db
 }
 
@@ -30,10 +30,10 @@ func TestSyncCardsInsert(t *testing.T) {
 		{Concept: "A", Reference: "Ref A"},
 		{Concept: "B", Reference: "Ref B"},
 	}
-	if err := db.syncCards("deck", cards); err != nil {
+	if err := db.Sync("deck", cards); err != nil {
 		t.Fatal(err)
 	}
-	n, err := db.deckTotal("deck")
+	n, err := db.Total("deck")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,15 +48,15 @@ func TestSyncCardsDeleteRemoved(t *testing.T) {
 		{Concept: "A", Reference: "Ref A"},
 		{Concept: "B", Reference: "Ref B"},
 	}
-	if err := db.syncCards("deck", cards); err != nil {
+	if err := db.Sync("deck", cards); err != nil {
 		t.Fatal(err)
 	}
 
 	// Remove B
-	if err := db.syncCards("deck", cards[:1]); err != nil {
+	if err := db.Sync("deck", cards[:1]); err != nil {
 		t.Fatal(err)
 	}
-	n, _ := db.deckTotal("deck")
+	n, _ := db.Total("deck")
 	if n != 1 {
 		t.Errorf("deckTotal after delete = %d, want 1", n)
 	}
@@ -64,30 +64,30 @@ func TestSyncCardsDeleteRemoved(t *testing.T) {
 
 func TestSyncCardsRefHashChange(t *testing.T) {
 	db := newTestDB(t)
-	if err := db.syncCards("deck", []Card{{Concept: "A", Reference: "old"}}); err != nil {
+	if err := db.Sync("deck", []Card{{Concept: "A", Reference: "old"}}); err != nil {
 		t.Fatal(err)
 	}
 
 	// Submit a review so reps > 0 and due_date is in the future
-	due, _ := db.dueCards("deck")
+	due, _ := db.DueCards("deck")
 	if len(due) == 0 {
 		t.Fatal("expected 1 due card")
 	}
 	cardID := due[0].ID
-	db.submitReview(cardID, true, 1.0, 1.0)
+	db.SubmitReview(cardID, true, 1.0, 1.0)
 
 	// Verify card is no longer immediately due
-	due2, _ := db.dueCards("deck")
+	due2, _ := db.DueCards("deck")
 	if len(due2) != 0 {
 		t.Fatal("card should not be due immediately after review")
 	}
 
 	// Modify reference → card should be fully reset and due again
-	if err := db.syncCards("deck", []Card{{Concept: "A", Reference: "new content"}}); err != nil {
+	if err := db.Sync("deck", []Card{{Concept: "A", Reference: "new content"}}); err != nil {
 		t.Fatal(err)
 	}
 
-	card, err := db.getCard(cardID)
+	card, err := db.GetCard(cardID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestSyncCardsRefHashChange(t *testing.T) {
 	}
 
 	// Card is immediately due again (due_date IS NULL)
-	due3, _ := db.dueCards("deck")
+	due3, _ := db.DueCards("deck")
 	if len(due3) != 1 {
 		t.Errorf("expected card to be due again after ref change, got %d due cards", len(due3))
 	}
@@ -113,14 +113,14 @@ func TestSyncCardsRefHashChange(t *testing.T) {
 
 func TestDueCards(t *testing.T) {
 	db := newTestDB(t)
-	if err := db.syncCards("deck", []Card{
+	if err := db.Sync("deck", []Card{
 		{Concept: "A", Reference: "Ref A"},
 		{Concept: "B", Reference: "Ref B"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	due, err := db.dueCards("deck")
+	due, err := db.DueCards("deck")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,21 +131,21 @@ func TestDueCards(t *testing.T) {
 
 func TestSubmitReviewUpdatesCard(t *testing.T) {
 	db := newTestDB(t)
-	if err := db.syncCards("deck", []Card{{Concept: "A", Reference: "Ref A"}}); err != nil {
+	if err := db.Sync("deck", []Card{{Concept: "A", Reference: "Ref A"}}); err != nil {
 		t.Fatal(err)
 	}
-	due, _ := db.dueCards("deck")
+	due, _ := db.DueCards("deck")
 	id := due[0].ID
 
-	sr, err := db.submitReview(id, true, 1.0, 1.0)
+	sr, err := db.SubmitReview(id, true, 1.0, 1.0)
 	if err != nil {
 		t.Fatalf("submitReview: %v", err)
 	}
-	if sr.intervalDays == 0 {
+	if sr.IntervalDays == 0 {
 		t.Error("expected non-zero intervalDays")
 	}
 
-	card, err := db.getCard(id)
+	card, err := db.GetCard(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,17 +162,17 @@ func TestSubmitReviewUpdatesCard(t *testing.T) {
 
 func TestResetDeck(t *testing.T) {
 	db := newTestDB(t)
-	if err := db.syncCards("deck", []Card{{Concept: "A", Reference: "Ref A"}}); err != nil {
+	if err := db.Sync("deck", []Card{{Concept: "A", Reference: "Ref A"}}); err != nil {
 		t.Fatal(err)
 	}
-	due, _ := db.dueCards("deck")
-	db.submitReview(due[0].ID, true, 1.0, 1.0)
+	due, _ := db.DueCards("deck")
+	db.SubmitReview(due[0].ID, true, 1.0, 1.0)
 
-	if err := db.resetDeck("deck"); err != nil {
+	if err := db.Reset("deck"); err != nil {
 		t.Fatal(err)
 	}
 
-	card, _ := db.getCard(due[0].ID)
+	card, _ := db.GetCard(due[0].ID)
 	if card.Reps != 0 {
 		t.Errorf("Reps after reset = %d, want 0", card.Reps)
 	}
@@ -183,12 +183,12 @@ func TestResetDeck(t *testing.T) {
 
 func TestLastReviewTimeScanNullTime(t *testing.T) {
 	db := newTestDB(t)
-	if err := db.syncCards("deck", []Card{{Concept: "A", Reference: "Ref A"}}); err != nil {
+	if err := db.Sync("deck", []Card{{Concept: "A", Reference: "Ref A"}}); err != nil {
 		t.Fatal(err)
 	}
 
 	// No reviews yet
-	lt, err := db.lastReviewTime("deck")
+	lt, err := db.LastReview("deck")
 	if err != nil {
 		t.Fatalf("lastReviewTime with no reviews: %v", err)
 	}
@@ -197,12 +197,12 @@ func TestLastReviewTimeScanNullTime(t *testing.T) {
 	}
 
 	// Submit a review and check the timestamp
-	due, _ := db.dueCards("deck")
+	due, _ := db.DueCards("deck")
 	before := time.Now().Add(-time.Second)
-	db.submitReview(due[0].ID, true, 1.0, 1.0)
+	db.SubmitReview(due[0].ID, true, 1.0, 1.0)
 	after := time.Now().Add(time.Second)
 
-	lt, err = db.lastReviewTime("deck")
+	lt, err = db.LastReview("deck")
 	if err != nil {
 		t.Fatalf("lastReviewTime after review: %v", err)
 	}
@@ -216,14 +216,14 @@ func TestLastReviewTimeScanNullTime(t *testing.T) {
 
 func TestDeckStats(t *testing.T) {
 	db := newTestDB(t)
-	if err := db.syncCards("deck", []Card{
+	if err := db.Sync("deck", []Card{
 		{Concept: "A", Reference: "Ref A"},
 		{Concept: "B", Reference: "Ref B"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	stats, err := db.deckStats("deck")
+	stats, err := db.Stats("deck")
 	if err != nil {
 		t.Fatalf("deckStats: %v", err)
 	}
@@ -238,11 +238,11 @@ func TestDeckStats(t *testing.T) {
 	}
 
 	// Submit a review and check LastReview is populated (validates scanNullTime fix)
-	due, _ := db.dueCards("deck")
-	db.submitReview(due[0].ID, true, 1.0, 1.0)
-	db.submitReview(due[0].ID, false, 0.3, 0.3)
+	due, _ := db.DueCards("deck")
+	db.SubmitReview(due[0].ID, true, 1.0, 1.0)
+	db.SubmitReview(due[0].ID, false, 0.3, 0.3)
 
-	stats2, err := db.deckStats("deck")
+	stats2, err := db.Stats("deck")
 	if err != nil {
 		t.Fatalf("deckStats after reviews: %v", err)
 	}
@@ -291,13 +291,13 @@ func TestScanNullTimeGoStringFormat(t *testing.T) {
 
 func TestGetCardRoundtrip(t *testing.T) {
 	db := newTestDB(t)
-	if err := db.syncCards("deck", []Card{{Concept: "Q", Reference: "R"}}); err != nil {
+	if err := db.Sync("deck", []Card{{Concept: "Q", Reference: "R"}}); err != nil {
 		t.Fatal(err)
 	}
-	due, _ := db.dueCards("deck")
+	due, _ := db.DueCards("deck")
 	id := due[0].ID
 
-	card, err := db.getCard(id)
+	card, err := db.GetCard(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,33 +314,33 @@ func TestGetCardRoundtrip(t *testing.T) {
 
 func TestSubmitReviewAdvancesTurnAndPhase(t *testing.T) {
 	db := newTestDB(t)
-	if err := db.syncCards("deck", []Card{{Concept: "A", Reference: "Ref A"}, {Concept: "B", Reference: "Ref B"}}); err != nil {
+	if err := db.Sync("deck", []Card{{Concept: "A", Reference: "Ref A"}, {Concept: "B", Reference: "Ref B"}}); err != nil {
 		t.Fatal(err)
 	}
-	n, err := db.next("deck")
+	n, err := db.Next("deck")
 	if err != nil || n.Card == nil {
 		t.Fatalf("next: %v %+v", err, n)
 	}
-	if n.Source != sourceNew || n.Card.Concept != "A" {
+	if n.Source != SourceNew || n.Card.Concept != "A" {
 		t.Errorf("first card = %q (%s), want A (new)", n.Card.Concept, n.Source)
 	}
-	sr, err := db.submitReview(n.Card.ID, false, 0.2, 0.2)
+	sr, err := db.SubmitReview(n.Card.ID, false, 0.2, 0.2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sr.phase != phaseLearning || !sr.inSession {
-		t.Errorf("failed new card: phase %v inSession %v", sr.phase, sr.inSession)
+	if sr.Phase != PhaseLearning || !sr.InSession {
+		t.Errorf("failed new card: phase %v inSession %v", sr.Phase, sr.InSession)
 	}
 	turn, _ := db.deckTurn("deck")
 	if turn != 1 {
 		t.Errorf("turn = %d, want 1", turn)
 	}
-	card, _ := db.getCard(n.Card.ID)
-	if card.Fails != 1 || card.LastTurn != 1 || card.Phase != phaseLearning {
+	card, _ := db.GetCard(n.Card.ID)
+	if card.Fails != 1 || card.LastTurn != 1 || card.Phase != PhaseLearning {
 		t.Errorf("card after failure = %+v", card)
 	}
 	// The failed card waits for other cards: B comes next.
-	n2, _ := db.next("deck")
+	n2, _ := db.Next("deck")
 	if n2.Card.Concept != "B" {
 		t.Errorf("next = %q, want B", n2.Card.Concept)
 	}
@@ -351,10 +351,10 @@ func TestSubmitReviewAdvancesTurnAndPhase(t *testing.T) {
 
 func TestDeckSettingsRoundtrip(t *testing.T) {
 	db := newTestDB(t)
-	if err := db.saveSettings("deck", map[string]string{"working_set": "6", "retention": "0.85"}); err != nil {
+	if err := db.SaveSettings("deck", map[string]string{"working_set": "6", "retention": "0.85"}); err != nil {
 		t.Fatal(err)
 	}
-	p, err := db.deckParams("deck")
+	p, err := db.Params("deck")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,27 +362,27 @@ func TestDeckSettingsRoundtrip(t *testing.T) {
 		t.Errorf("params = %+v", p)
 	}
 	// Removing the front matter goes back to the defaults.
-	if err := db.saveSettings("deck", nil); err != nil {
+	if err := db.SaveSettings("deck", nil); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := db.deckParams("deck"); p != defaultParams() {
+	if p, _ := db.Params("deck"); p != DefaultParams() {
 		t.Errorf("params after clear = %+v", p)
 	}
-	if err := db.saveSettings("deck", map[string]string{"retention": "3"}); err == nil {
+	if err := db.SaveSettings("deck", map[string]string{"retention": "3"}); err == nil {
 		t.Error("invalid setting should be rejected")
 	}
 }
 
 func TestResetDeckClearsLearningState(t *testing.T) {
 	db := newTestDB(t)
-	db.syncCards("deck", []Card{{Concept: "A", Reference: "Ref A"}})
-	n, _ := db.next("deck")
-	db.submitReview(n.Card.ID, true, 1, 1)
-	if err := db.resetDeck("deck"); err != nil {
+	db.Sync("deck", []Card{{Concept: "A", Reference: "Ref A"}})
+	n, _ := db.Next("deck")
+	db.SubmitReview(n.Card.ID, true, 1, 1)
+	if err := db.Reset("deck"); err != nil {
 		t.Fatal(err)
 	}
-	card, _ := db.getCard(n.Card.ID)
-	if card.Phase != phaseNew || card.Step != 0 || card.LastTurn != 0 {
+	card, _ := db.GetCard(n.Card.ID)
+	if card.Phase != PhaseNew || card.Step != 0 || card.LastTurn != 0 {
 		t.Errorf("card after reset = %+v", card)
 	}
 	if turn, _ := db.deckTurn("deck"); turn != 0 {
@@ -421,20 +421,20 @@ func TestMigrateV3FromHalfLifeModel(t *testing.T) {
 	}
 	conn.Close()
 
-	db, err := openDB(path, defaultParams())
+	db, err := Open(path, DefaultParams())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.close()
+	defer db.Close()
 	cards, err := db.deckCards("deck")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cards[0].Phase != phaseNew {
+	if cards[0].Phase != PhaseNew {
 		t.Errorf("unreviewed card phase = %v, want new", cards[0].Phase)
 	}
 	old := cards[1]
-	if old.Phase != phaseReview || old.Stability != 2 || old.Difficulty != 5 {
+	if old.Phase != PhaseReview || old.Stability != 2 || old.Difficulty != 5 {
 		t.Errorf("reviewed card = %+v, want review, S=2 days, D=5", old)
 	}
 	if old.DueDate == nil || old.DueDate.Sub(due).Abs() > time.Second {
@@ -446,7 +446,7 @@ func TestMigrateV3FromHalfLifeModel(t *testing.T) {
 // reopening the database must give back the same session.
 func TestWorkingSetSurvivesReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "deck.db")
-	db, err := openDB(path, defaultParams())
+	db, err := Open(path, DefaultParams())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,34 +454,34 @@ func TestWorkingSetSurvivesReopen(t *testing.T) {
 	for _, c := range []string{"A", "B", "C", "D", "E", "F"} {
 		cards = append(cards, Card{Concept: c, Reference: "ref " + c})
 	}
-	if err := db.syncCards("deck", cards); err != nil {
+	if err := db.Sync("deck", cards); err != nil {
 		t.Fatal(err)
 	}
 	// Answer five cards, mixing failures and successes.
 	for i := 0; i < 5; i++ {
-		n, err := db.next("deck")
+		n, err := db.Next("deck")
 		if err != nil || n.Card == nil {
 			t.Fatalf("next: %v", err)
 		}
-		if _, err := db.submitReview(n.Card.ID, i%2 == 1, 0.9, 0.9); err != nil {
+		if _, err := db.SubmitReview(n.Card.ID, i%2 == 1, 0.9, 0.9); err != nil {
 			t.Fatal(err)
 		}
 	}
-	before, err := db.next("deck")
+	before, err := db.Next("deck")
 	if err != nil {
 		t.Fatal(err)
 	}
 	turnBefore, _ := db.deckTurn("deck")
-	if err := db.close(); err != nil {
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	db2, err := openDB(path, defaultParams())
+	db2, err := Open(path, DefaultParams())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db2.close()
-	after, err := db2.next("deck")
+	defer db2.Close()
+	after, err := db2.Next("deck")
 	if err != nil {
 		t.Fatal(err)
 	}

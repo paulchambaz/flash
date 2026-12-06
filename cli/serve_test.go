@@ -111,14 +111,14 @@ func TestServeHandlePush(t *testing.T) {
 	}
 }
 
-func getNext(t *testing.T, srv *httptest.Server, deck string) nextCard {
+func getNext(t *testing.T, srv *httptest.Server, deck string) Next {
 	t.Helper()
 	resp := do(t, authRequest(t, "GET", srv.URL+"/decks/"+deck+"/next", nil, ""))
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("next status = %d, want 200", resp.StatusCode)
 	}
-	var n nextCard
+	var n Next
 	if err := json.NewDecoder(resp.Body).Decode(&n); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestServeHandleNext(t *testing.T) {
 	if n.Card == nil || n.Card.Concept != "Q" {
 		t.Fatalf("card = %+v, want Q", n.Card)
 	}
-	if n.Source != sourceNew || n.Counts.New != 2 {
+	if n.Source != SourceNew || n.Counts.New != 2 {
 		t.Errorf("next = %+v, want source new and 2 new cards", n)
 	}
 }
@@ -145,7 +145,7 @@ func TestServePushFrontMatter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := db.deckParams("testdeck")
+	p, err := db.Params("testdeck")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestServeHandleReview(t *testing.T) {
 
 	n := getNext(t, srv, "testdeck")
 
-	body, _ := json.Marshal(reviewRequest{
+	body, _ := json.Marshal(ReviewRequest{
 		CardID:        n.Card.ID,
 		Correct:       true,
 		Accuracy:      0.9,
@@ -179,7 +179,7 @@ func TestServeHandleReview(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
-	var rr reviewResponse
+	var rr ReviewResponse
 	json.NewDecoder(resp.Body).Decode(&rr)
 	if rr.IntervalDays == 0 {
 		t.Error("expected non-zero intervalDays")
@@ -196,7 +196,7 @@ func TestServeHandleReset(t *testing.T) {
 	// Submit a review first
 	n := getNext(t, srv, "testdeck")
 
-	body, _ := json.Marshal(reviewRequest{CardID: n.Card.ID, Correct: true, Accuracy: 1.0, KeywordsScore: 1.0})
+	body, _ := json.Marshal(ReviewRequest{CardID: n.Card.ID, Correct: true, Accuracy: 1.0, KeywordsScore: 1.0})
 	reviewReq := authRequest(t, "POST", srv.URL+"/decks/testdeck/cards/review", body, "application/json")
 	do(t, reviewReq).Body.Close()
 
@@ -221,7 +221,7 @@ func TestServeHandleShowDeck(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
-	var res deckShowResponse
+	var res DeckInfo
 	json.NewDecoder(resp.Body).Decode(&res)
 	if res.Total != 1 {
 		t.Errorf("Total = %d, want 1", res.Total)
@@ -311,7 +311,7 @@ func TestServeHandleListDecks(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
-	var items []deckListItem
+	var items []DeckListItem
 	json.NewDecoder(resp.Body).Decode(&items)
 	if len(items) != 2 {
 		t.Errorf("len(items) = %d, want 2", len(items))

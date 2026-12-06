@@ -279,13 +279,13 @@ func runResetCmd(arg string) {
 		fmt.Printf("Reset %s on %s.\n", deckName, host)
 	} else {
 		cfg := loadConfig(arg)
-		db, err := openDB(cfg.DB, cfg.Params)
+		db, err := Open(cfg.DB, cfg.Params)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
-		defer db.close()
-		if err := db.resetDeck(deckName); err != nil {
+		defer db.Close()
+		if err := db.Reset(deckName); err != nil {
 			fmt.Fprintf(os.Stderr, "error: reset: %v\n", err)
 			os.Exit(1)
 		}
@@ -304,7 +304,7 @@ func runStudyCmd(arg string) {
 }
 
 func runLocalStudy(deckPath, deckName string) {
-	cards, settings, err := parseDeckFile(deckPath)
+	cards, settings, err := ParseDeckFile(deckPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -316,18 +316,18 @@ func runLocalStudy(deckPath, deckName string) {
 
 	cfg := loadConfig(deckPath)
 
-	database, err := openDB(cfg.DB, cfg.Params)
+	database, err := Open(cfg.DB, cfg.Params)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	defer database.close()
+	defer database.Close()
 
-	if err := database.syncCards(deckName, cards); err != nil {
+	if err := database.Sync(deckName, cards); err != nil {
 		fmt.Fprintf(os.Stderr, "error: sync cards: %v\n", err)
 		os.Exit(1)
 	}
-	if err := database.saveSettings(deckName, settings); err != nil {
+	if err := database.SaveSettings(deckName, settings); err != nil {
 		fmt.Fprintf(os.Stderr, "error: deck settings: %v\n", err)
 		os.Exit(1)
 	}
@@ -352,7 +352,7 @@ func runRemoteStudy(host, deckName string) {
 // startStudy opens the TUI on the first card. A session never runs dry: once
 // everything due is done it continues with early reviews until the user quits.
 func startStudy(cfg appConfig, deckName string, st store) {
-	first, err := st.next(deckName)
+	first, err := st.Next(deckName)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: next card: %v\n", err)
 		os.Exit(1)
@@ -361,7 +361,7 @@ func startStudy(cfg appConfig, deckName string, st store) {
 		fmt.Println("Deck is empty.")
 		return
 	}
-	ev := newEvaluator(evalConfigFrom(cfg))
+	ev := NewEvaluator(evalConfigFrom(cfg))
 	runTUI(newModel(deckName, first, ev, st))
 }
 
@@ -423,12 +423,12 @@ func runStatsCmd(arg string) {
 
 func runLocalStats(deckPath, deckName string) {
 	cfg := loadConfig(deckPath)
-	db, err := openDB(cfg.DB, cfg.Params)
+	db, err := Open(cfg.DB, cfg.Params)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
-	defer db.close()
+	defer db.Close()
 	printStats(deckName, db)
 }
 
@@ -465,7 +465,7 @@ func printActivity(days []DayActivity) {
 }
 
 func printStats(deckName string, db *DB) {
-	stats, err := db.deckStats(deckName)
+	stats, err := db.Stats(deckName)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: stats: %v\n", err)
 		os.Exit(1)

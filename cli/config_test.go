@@ -14,8 +14,8 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.Threshold == 0 {
 		t.Error("default Threshold should not be 0")
 	}
-	if cfg.Params != defaultParams() {
-		t.Errorf("default Params = %+v, want %+v", cfg.Params, defaultParams())
+	if cfg.Params != DefaultParams() {
+		t.Errorf("default Params = %+v, want %+v", cfg.Params, DefaultParams())
 	}
 	if cfg.ServePort == 0 {
 		t.Error("default ServePort should not be 0")
@@ -172,22 +172,22 @@ func TestLoadConfigEnvDBOverride(t *testing.T) {
 }
 
 func TestParamsSet(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	for _, kv := range [][2]string{{"retention", "0.8"}, {"working_set", "5"}, {"criterion", "2"}, {"max_interval", "6mo"}, {"difficulty", "easy"}} {
-		if err := p.set(kv[0], kv[1]); err != nil {
+		if err := p.Set(kv[0], kv[1]); err != nil {
 			t.Fatalf("set %s=%s: %v", kv[0], kv[1], err)
 		}
 	}
-	want := params{Retention: 0.8, WorkingSet: 5, Criterion: 2, MaxIntervalDays: 180, Difficulty: 3}
+	want := Params{Retention: 0.8, WorkingSet: 5, Criterion: 2, MaxIntervalDays: 180, Difficulty: 3}
 	if p != want {
 		t.Errorf("params = %+v, want %+v", p, want)
 	}
 	for _, kv := range [][2]string{{"retention", "0.5"}, {"working_set", "0"}, {"criterion", "9"}, {"max_interval", "2h"}, {"difficulty", "brutal"}, {"pace", "7d"}} {
-		if err := p.set(kv[0], kv[1]); err == nil {
+		if err := p.Set(kv[0], kv[1]); err == nil {
 			t.Errorf("set %s=%s: expected an error", kv[0], kv[1])
 		}
 	}
-	if (params{}).withDefaults() != defaultParams() {
+	if (Params{}).withDefaults() != DefaultParams() {
 		t.Error("zero params should fill with defaults")
 	}
 }

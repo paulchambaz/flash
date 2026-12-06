@@ -18,7 +18,7 @@ type appConfig struct {
 	Password  string
 	Model     string
 	Threshold float64
-	Params    params // default per-deck settings; deck front matter overrides them
+	Params    Params // default per-deck settings; deck front matter overrides them
 
 	ServeHost  string
 	ServePort  int
@@ -58,8 +58,8 @@ type fileConfig struct {
 	Aliases map[string]string `toml:"aliases"`
 }
 
-// parseDuration extends time.ParseDuration with 'd', 'w', 'mo', and 'y' units.
-func parseDuration(s string) (time.Duration, error) {
+// ParseDuration extends time.ParseDuration with 'd', 'w', 'mo', and 'y' units.
+func ParseDuration(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
 	if strings.HasSuffix(s, "y") {
 		n, err := strconv.ParseFloat(strings.TrimSuffix(s, "y"), 64)
@@ -113,7 +113,7 @@ func loadConfig(deckPath string) appConfig {
 	cfg := appConfig{
 		Model:      "qwen3:4b-instruct-2507-q4_K_M",
 		Threshold:  0.7,
-		Params:     defaultParams(),
+		Params:     DefaultParams(),
 		ServeHost:  "0.0.0.0",
 		ServePort:  8765,
 		RemotePort: 443,
@@ -171,7 +171,7 @@ func loadConfig(deckPath string) appConfig {
 				fileParams["difficulty"] = fc.Difficulty
 			}
 			for k, v := range fileParams {
-				if err := cfg.Params.set(k, v); err != nil {
+				if err := cfg.Params.Set(k, v); err != nil {
 					fmt.Fprintf(os.Stderr, "warning: config %s: %v\n", path, err)
 				}
 			}
@@ -233,7 +233,7 @@ func loadConfig(deckPath string) appConfig {
 		"difficulty":   "FLASH_DIFFICULTY",
 	} {
 		if v := os.Getenv(env); v != "" {
-			if err := cfg.Params.set(key, v); err != nil {
+			if err := cfg.Params.Set(key, v); err != nil {
 				fmt.Fprintf(os.Stderr, "warning: %s: %v\n", env, err)
 			}
 		}

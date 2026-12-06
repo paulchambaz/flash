@@ -43,30 +43,30 @@ func TestIntervalDays(t *testing.T) {
 
 func TestStabilityAfterRecall(t *testing.T) {
 	s, d := 5.0, 5.0
-	good := stabilityAfterRecall(s, d, 0.9, gradeGood)
+	good := stabilityAfterRecall(s, d, 0.9, GradeGood)
 	if good <= s {
 		t.Errorf("recall should grow stability: %v <= %v", good, s)
 	}
-	if hard := stabilityAfterRecall(s, d, 0.9, gradeHard); hard >= good {
+	if hard := stabilityAfterRecall(s, d, 0.9, GradeHard); hard >= good {
 		t.Errorf("hard %v should grow less than good %v", hard, good)
 	}
 	// Spacing effect: recalling a nearly forgotten card helps more.
-	if late := stabilityAfterRecall(s, d, 0.6, gradeGood); late <= good {
+	if late := stabilityAfterRecall(s, d, 0.6, GradeGood); late <= good {
 		t.Errorf("recall at R=0.6 (%v) should beat R=0.9 (%v)", late, good)
 	}
 	// Harder cards consolidate slower.
-	if hardCard := stabilityAfterRecall(s, 9, 0.9, gradeGood); hardCard >= good {
+	if hardCard := stabilityAfterRecall(s, 9, 0.9, GradeGood); hardCard >= good {
 		t.Errorf("D=9 growth %v should be below D=5 growth %v", hardCard, good)
 	}
 }
 
 func TestStabilityShortTerm(t *testing.T) {
 	for _, s := range []float64{0.3, 1, 10, 80} {
-		good := stabilityShortTerm(s, gradeGood)
+		good := stabilityShortTerm(s, GradeGood)
 		if good < s || good > s*1.15 {
 			t.Errorf("same-day Good S=%v → %v, want small or no gain", s, good)
 		}
-		if again := stabilityShortTerm(s, gradeAgain); again >= s {
+		if again := stabilityShortTerm(s, GradeAgain); again >= s {
 			t.Errorf("same-day Again S=%v → %v, want a cut", s, again)
 		}
 	}
@@ -83,16 +83,16 @@ func TestStabilityAfterLapse(t *testing.T) {
 
 func TestNextDifficulty(t *testing.T) {
 	d := 5.0
-	if again := nextDifficulty(d, gradeAgain); again <= d {
+	if again := nextDifficulty(d, GradeAgain); again <= d {
 		t.Errorf("Again should raise D: %v", again)
 	}
-	if hard := nextDifficulty(d, gradeHard); hard <= d {
+	if hard := nextDifficulty(d, GradeHard); hard <= d {
 		t.Errorf("Hard should raise D: %v", hard)
 	}
-	if good := nextDifficulty(d, gradeGood); !near(good, d, 0.05) {
+	if good := nextDifficulty(d, GradeGood); !near(good, d, 0.05) {
 		t.Errorf("Good should keep D ≈ %v, got %v", d, good)
 	}
-	for _, g := range []grade{gradeAgain, gradeHard, gradeGood, gradeEasy} {
+	for _, g := range []Grade{GradeAgain, GradeHard, GradeGood, GradeEasy} {
 		for _, d := range []float64{1, 10} {
 			if n := nextDifficulty(d, g); n < minDiff || n > maxDiff {
 				t.Errorf("D out of bounds: %v", n)
@@ -105,13 +105,13 @@ func TestGradeOf(t *testing.T) {
 	cases := []struct {
 		correct bool
 		acc     float64
-		want    grade
+		want    Grade
 	}{
-		{false, 0.9, gradeAgain},
-		{true, 0.7, gradeHard},
-		{true, 0.84, gradeHard},
-		{true, 0.85, gradeGood},
-		{true, 1.0, gradeGood},
+		{false, 0.9, GradeAgain},
+		{true, 0.7, GradeHard},
+		{true, 0.84, GradeHard},
+		{true, 0.85, GradeGood},
+		{true, 1.0, GradeGood},
 	}
 	for _, c := range cases {
 		if got := gradeOf(c.correct, c.acc); got != c.want {

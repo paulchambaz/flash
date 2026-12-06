@@ -20,7 +20,7 @@ func TestNormalizeText(t *testing.T) {
 		{"Système d'exploitation", "systeme d exploitation"},
 	}
 	for _, tt := range tests {
-		got := normalizeText(tt.in)
+		got := NormalizeText(tt.in)
 		if got != tt.want {
 			t.Errorf("normalizeText(%q) = %q, want %q", tt.in, got, tt.want)
 		}
@@ -74,7 +74,7 @@ func TestPartialRatio(t *testing.T) {
 		{"", "anything", 1.0},
 	}
 	for _, tt := range tests {
-		got := partialRatio(tt.short, tt.long)
+		got := PartialRatio(tt.short, tt.long)
 		if got < tt.wantAtLeast-1e-9 {
 			t.Errorf("partialRatio(%q,%q) = %v, want >= %v", tt.short, tt.long, got, tt.wantAtLeast)
 		}
@@ -82,7 +82,7 @@ func TestPartialRatio(t *testing.T) {
 }
 
 func TestPartialRatioShortLongerThanLong(t *testing.T) {
-	got := partialRatio("abcdef", "abc")
+	got := PartialRatio("abcdef", "abc")
 	if got < 0 || got > 1 {
 		t.Errorf("partialRatio out of [0,1]: %v", got)
 	}
@@ -139,12 +139,12 @@ func TestEvaluateCorrect(t *testing.T) {
 	srv := ollamaTestServer(t, 0.9)
 	defer srv.Close()
 
-	cfg := evalConfig{
-		ollamaURL: srv.URL,
-		threshold: 0.7,
+	cfg := EvalConfig{
+		OllamaURL: srv.URL,
+		Threshold: 0.7,
 	}
-	ev := newEvaluator(cfg)
-	result, err := ev.evaluate(
+	ev := NewEvaluator(cfg)
+	result, err := ev.Grade_(
 		"Photosynthèse",
 		"La **photosynthèse** convertit la lumière en énergie.",
 		"photosynthèse convertit lumière en énergie",
@@ -152,8 +152,8 @@ func TestEvaluateCorrect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.correct {
-		t.Errorf("expected correct=true, got accuracy=%v keywordsScore=%v", result.accuracy, result.keywordsScore)
+	if !result.Correct {
+		t.Errorf("expected correct=true, got accuracy=%v keywordsScore=%v", result.Accuracy, result.KeywordsScore)
 	}
 }
 
@@ -161,16 +161,16 @@ func TestEvaluateIncorrectLowAccuracy(t *testing.T) {
 	srv := ollamaTestServer(t, 0.2)
 	defer srv.Close()
 
-	cfg := evalConfig{
-		ollamaURL: srv.URL,
-		threshold: 0.7,
+	cfg := EvalConfig{
+		OllamaURL: srv.URL,
+		Threshold: 0.7,
 	}
-	ev := newEvaluator(cfg)
-	result, err := ev.evaluate("Concept", "**mot clé**", "mot clé")
+	ev := NewEvaluator(cfg)
+	result, err := ev.Grade_("Concept", "**mot clé**", "mot clé")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.correct {
+	if result.Correct {
 		t.Errorf("expected correct=false for low LLM accuracy")
 	}
 }
@@ -181,9 +181,9 @@ func TestEvaluateOllamaError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cfg := evalConfig{ollamaURL: srv.URL, threshold: 0.7}
-	ev := newEvaluator(cfg)
-	_, err := ev.evaluate("Concept", "Reference", "Answer")
+	cfg := EvalConfig{OllamaURL: srv.URL, Threshold: 0.7}
+	ev := NewEvaluator(cfg)
+	_, err := ev.Grade_("Concept", "Reference", "Answer")
 	if err == nil {
 		t.Error("expected error on 500 response")
 	}
@@ -196,9 +196,9 @@ func TestEvaluateOllamaMalformedJSON(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cfg := evalConfig{ollamaURL: srv.URL, threshold: 0.7}
-	ev := newEvaluator(cfg)
-	_, err := ev.evaluate("Concept", "Reference", "Answer")
+	cfg := EvalConfig{OllamaURL: srv.URL, Threshold: 0.7}
+	ev := NewEvaluator(cfg)
+	_, err := ev.Grade_("Concept", "Reference", "Answer")
 	if err == nil {
 		t.Error("expected error on malformed inner JSON")
 	}

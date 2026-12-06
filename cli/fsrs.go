@@ -31,13 +31,13 @@ var fsrsW = [21]float64{
 	0.1542,
 }
 
-type grade int
+type Grade int
 
 const (
-	gradeAgain grade = 1
-	gradeHard  grade = 2
-	gradeGood  grade = 3
-	gradeEasy  grade = 4
+	GradeAgain Grade = 1
+	GradeHard  Grade = 2
+	GradeGood  Grade = 3
+	GradeEasy  Grade = 4
 )
 
 // hardAccuracy: a correct answer below this LLM accuracy counts as Hard.
@@ -45,14 +45,14 @@ const (
 // of effortless recall, and the easy bonus would inflate intervals.
 const hardAccuracy = 0.85
 
-func gradeOf(correct bool, accuracy float64) grade {
+func gradeOf(correct bool, accuracy float64) Grade {
 	switch {
 	case !correct:
-		return gradeAgain
+		return GradeAgain
 	case accuracy < hardAccuracy:
-		return gradeHard
+		return GradeHard
 	default:
-		return gradeGood
+		return GradeGood
 	}
 }
 
@@ -88,7 +88,7 @@ func clampDifficulty(d float64) float64 { return math.Max(minDiff, math.Min(maxD
 
 // nextDifficulty: linear step by grade, damped near 10, with a slight
 // mean reversion toward the initial difficulty of an Easy card.
-func nextDifficulty(d float64, g grade) float64 {
+func nextDifficulty(d float64, g Grade) float64 {
 	delta := -fsrsW[6] * float64(g-3)
 	damped := d + delta*(10-d)/9
 	target := fsrsW[4] - math.Exp(fsrsW[5]*3) + 1 // D₀(Easy), unclamped as in FSRS
@@ -100,12 +100,12 @@ func nextDifficulty(d float64, g grade) float64 {
 // (11−D): hard cards consolidate slower. S^−w9: diminishing returns.
 // e^(w10(1−R))−1: spacing effect — recalling a nearly forgotten card
 // strengthens storage far more than recalling a fresh one.
-func stabilityAfterRecall(s, d, r float64, g grade) float64 {
+func stabilityAfterRecall(s, d, r float64, g Grade) float64 {
 	mult := 1.0
 	switch g {
-	case gradeHard:
+	case GradeHard:
 		mult = fsrsW[15]
-	case gradeEasy:
+	case GradeEasy:
 		mult = fsrsW[16]
 	}
 	growth := math.Exp(fsrsW[8]) * (11 - d) * math.Pow(s, -fsrsW[9]) * (math.Exp(fsrsW[10]*(1-r)) - 1) * mult
@@ -115,9 +115,9 @@ func stabilityAfterRecall(s, d, r float64, g grade) float64 {
 // stabilityShortTerm handles a review less than a day after the previous one
 // (early review): S' = S·e^(w17·(G−3+w18))·S^−w19, never decreasing on success.
 // Grinding the same card within a day therefore cannot inflate its schedule.
-func stabilityShortTerm(s float64, g grade) float64 {
+func stabilityShortTerm(s float64, g Grade) float64 {
 	inc := math.Exp(fsrsW[17]*(float64(g)-3+fsrsW[18])) * math.Pow(s, -fsrsW[19])
-	if g >= gradeGood {
+	if g >= GradeGood {
 		inc = math.Max(inc, 1)
 	}
 	return math.Max(minStability, s*inc)

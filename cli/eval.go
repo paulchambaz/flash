@@ -15,72 +15,72 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-var boldRe = regexp.MustCompile(`\*\*(.+?)\*\*`)
+var BoldRe = regexp.MustCompile(`\*\*(.+?)\*\*`)
 var nonWordRe = regexp.MustCompile(`[^\w\s]`)
 
-type evalConfig struct {
-	ollamaURL string
-	username  string
-	password  string
-	model     string
-	threshold float64
+type EvalConfig struct {
+	OllamaURL string
+	Username  string
+	Password  string
+	Model     string
+	Threshold float64
 }
 
-func evalConfigFrom(cfg appConfig) evalConfig {
-	return evalConfig{
-		ollamaURL: cfg.OllamaURL,
-		username:  cfg.Username,
-		password:  cfg.Password,
-		model:     cfg.Model,
-		threshold: cfg.Threshold,
+func evalConfigFrom(cfg appConfig) EvalConfig {
+	return EvalConfig{
+		OllamaURL: cfg.OllamaURL,
+		Username:  cfg.Username,
+		Password:  cfg.Password,
+		Model:     cfg.Model,
+		Threshold: cfg.Threshold,
 	}
 }
 
-type evalResult struct {
-	keywordsScore float64
-	accuracy      float64
-	correct       bool
-	latencyMs     int64
+type EvalResult struct {
+	KeywordsScore float64
+	Accuracy      float64
+	Correct       bool
+	LatencyMs     int64
 }
 
-type evaluator struct {
-	cfg    evalConfig
+type Evaluator struct {
+	cfg    EvalConfig
 	client *http.Client
 }
 
-func newEvaluator(cfg evalConfig) *evaluator {
-	return &evaluator{cfg: cfg, client: &http.Client{Timeout: 30 * time.Second}}
+func NewEvaluator(cfg EvalConfig) *Evaluator {
+	return &Evaluator{cfg: cfg, client: &http.Client{Timeout: 30 * time.Second}}
 }
 
-func (e *evaluator) evaluate(concept, referenceMD, userAnswer string) (evalResult, error) {
+func (e *Evaluator) Grade_(concept, referenceMD, userAnswer string) (EvalResult, error) {
 	ks := keywordsScore(referenceMD, userAnswer)
 
 	start := time.Now()
 	acc, err := e.llmAccuracy(concept, stripBold(referenceMD), userAnswer)
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
-		return evalResult{}, err
+		return EvalResult{}, err
 	}
 
-	return evalResult{
-		keywordsScore: ks,
-		accuracy:      acc,
-		correct:       ks >= e.cfg.threshold && acc >= e.cfg.threshold,
-		latencyMs:     latency,
+	return EvalResult{
+		KeywordsScore: ks,
+		Accuracy:      acc,
+		Correct:       ks >= e.cfg.Threshold && acc >= e.cfg.Threshold,
+		LatencyMs:     latency,
 	}, nil
 }
 
 // keywordsScore returns the minimum partial-ratio match across all **bold**
 // keywords in the reference. Mirrors Python's fuzzy_keywords_score logic.
 func keywordsScore(referenceMD, userAnswer string) float64 {
-	matches := boldRe.FindAllStringSubmatch(referenceMD, -1)
+	matches := BoldRe.FindAllStringSubmatch(referenceMD, -1)
 	if len(matches) == 0 {
 		return 1.0
 	}
-	normAnswer := normalizeText(userAnswer)
+	normAnswer := NormalizeText(userAnswer)
 	min := 1.0
 	for _, m := range matches {
-		s := partialRatio(normalizeText(m[1]), normAnswer)
+		s := PartialRatio(NormalizeText(m[1]), normAnswer)
 		if s < min {
 			min = s
 		}
@@ -89,19 +89,19 @@ func keywordsScore(referenceMD, userAnswer string) float64 {
 }
 
 func stripBold(md string) string {
-	return boldRe.ReplaceAllString(md, "$1")
+	return BoldRe.ReplaceAllString(md, "$1")
 }
 
-func normalizeText(s string) string {
+func NormalizeText(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	t := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)))
 	result, _, _ := transform.String(t, s)
 	return nonWordRe.ReplaceAllString(result, " ")
 }
 
-// partialRatio returns the best similarity of `short` against any same-length
+// PartialRatio returns the best similarity of `short` against any same-length
 // window of `long`, matching Python rapidfuzz fuzz.partial_ratio.
-func partialRatio(short, long string) float64 {
+func PartialRatio(short, long string) float64 {
 	rs := []rune(short)
 	rl := []rune(long)
 	ls, ll := len(rs), len(rl)
@@ -163,9 +163,9 @@ var llmJSONSchema = map[string]any{
 	"required": []string{"accuracy"},
 }
 
-func (e *evaluator) llmAccuracy(concept, referencePlain, userAnswer string) (float64, error) {
+func (e *Evaluator) llmAccuracy(concept, referencePlain, userAnswer string) (float64, error) {
 	payload := map[string]any{
-		"model": e.cfg.model,
+		"model": e.cfg.Model,
 		"messages": []map[string]string{
 			{"role": "system", "content": llmSystemPrompt},
 			{"role": "user", "content": fmt.Sprintf(
@@ -183,12 +183,12 @@ func (e *evaluator) llmAccuracy(concept, referencePlain, userAnswer string) (flo
 		return 0, err
 	}
 
-	req, err := http.NewRequest("POST", e.cfg.ollamaURL, bytes.NewReader(body))
+	req, err := http.NewRequest("POST", e.cfg.OllamaURL, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.SetBasicAuth(e.cfg.username, e.cfg.password)
+	req.SetBasicAuth(e.cfg.Username, e.cfg.Password)
 
 	resp, err := e.client.Do(req)
 	if err != nil {

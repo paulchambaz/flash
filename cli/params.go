@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// params are the per-deck preferences. Defaults come from flash.cfg and can be
+// Params are the per-deck preferences. Defaults come from flash.cfg and can be
 // overridden by the deck's front matter.
-type params struct {
+type Params struct {
 	Retention       float64 // target probability of recall when a card comes back
 	WorkingSet      int     // max new cards being learned at the same time
 	Criterion       int     // spaced successes needed to validate a new card
@@ -18,8 +18,8 @@ type params struct {
 	Difficulty      float64 // prior difficulty of the deck, D ∈ [1, 10]
 }
 
-func defaultParams() params {
-	return params{
+func DefaultParams() Params {
+	return Params{
 		Retention:       0.90,
 		WorkingSet:      4,
 		Criterion:       3,
@@ -32,8 +32,8 @@ func defaultParams() params {
 var paramKeys = []string{"retention", "working_set", "criterion", "max_interval", "difficulty"}
 
 // withDefaults fills zero fields, so a zero-value params is usable.
-func (p params) withDefaults() params {
-	d := defaultParams()
+func (p Params) withDefaults() Params {
+	d := DefaultParams()
 	if p.Retention == 0 {
 		p.Retention = d.Retention
 	}
@@ -52,8 +52,8 @@ func (p params) withDefaults() params {
 	return p
 }
 
-// set applies one key=value setting, validating its range.
-func (p *params) set(key, value string) error {
+// Set applies one key=value setting, validating its range.
+func (p *Params) Set(key, value string) error {
 	key = strings.ToLower(strings.TrimSpace(key))
 	value = strings.TrimSpace(value)
 	switch key {
@@ -76,7 +76,7 @@ func (p *params) set(key, value string) error {
 		}
 		p.Criterion = n
 	case "max_interval":
-		d, err := parseDuration(value)
+		d, err := ParseDuration(value)
 		if err != nil || d < 24*time.Hour {
 			return fmt.Errorf("max_interval: want a duration of at least 1d (e.g. 90d, 6mo), got %q", value)
 		}
@@ -102,15 +102,15 @@ func (p *params) set(key, value string) error {
 	return nil
 }
 
-// apply applies a set of settings in a stable order.
-func (p params) apply(settings map[string]string) (params, error) {
+// Apply applies a set of settings in a stable order.
+func (p Params) Apply(settings map[string]string) (Params, error) {
 	keys := make([]string, 0, len(settings))
 	for k := range settings {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		if err := p.set(k, settings[k]); err != nil {
+		if err := p.Set(k, settings[k]); err != nil {
 			return p, err
 		}
 	}

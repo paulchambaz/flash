@@ -30,13 +30,13 @@ func newRemoteStore(host, deck, token string, port int) *remoteStore {
 	}
 }
 
-func (r *remoteStore) next(_ string) (nextCard, error) {
+func (r *remoteStore) Next(_ string) (Next, error) {
 	resp, err := r.do("GET", "/decks/"+r.deck+"/next", nil, "")
 	if err != nil {
-		return nextCard{}, err
+		return Next{}, err
 	}
 	defer resp.Body.Close()
-	var n nextCard
+	var n Next
 	return n, json.NewDecoder(resp.Body).Decode(&n)
 }
 
@@ -52,31 +52,31 @@ func (r *remoteStore) deckTotal(_ string) (int, error) {
 	return res.Total, json.NewDecoder(resp.Body).Decode(&res)
 }
 
-func (r *remoteStore) submitReview(cardID int64, correct bool, accuracy, keywordsScore float64) (schedResult, error) {
-	body, err := json.Marshal(reviewRequest{
+func (r *remoteStore) SubmitReview(cardID int64, correct bool, accuracy, keywordsScore float64) (Schedule, error) {
+	body, err := json.Marshal(ReviewRequest{
 		CardID:        cardID,
 		Correct:       correct,
 		Accuracy:      accuracy,
 		KeywordsScore: keywordsScore,
 	})
 	if err != nil {
-		return schedResult{}, err
+		return Schedule{}, err
 	}
 
 	resp, err := r.do("POST", "/decks/"+r.deck+"/cards/review", bytes.NewReader(body), "application/json")
 	if err != nil {
-		return schedResult{}, err
+		return Schedule{}, err
 	}
 	defer resp.Body.Close()
 
-	var rr reviewResponse
+	var rr ReviewResponse
 	if err := json.NewDecoder(resp.Body).Decode(&rr); err != nil {
-		return schedResult{}, err
+		return Schedule{}, err
 	}
-	return rr.schedResult(), nil
+	return rr.Schedule(), nil
 }
 
-func (r *remoteStore) close() error { return nil }
+func (r *remoteStore) Close() error { return nil }
 
 func (r *remoteStore) activity() ([]DayActivity, error) {
 	resp, err := r.do("GET", "/activity", nil, "")
@@ -97,23 +97,23 @@ func (r *remoteStore) deleteDeck() error {
 	return nil
 }
 
-func (r *remoteStore) showDeck() (deckShowResponse, error) {
+func (r *remoteStore) showDeck() (DeckInfo, error) {
 	resp, err := r.do("GET", "/decks/"+r.deck, nil, "")
 	if err != nil {
-		return deckShowResponse{}, err
+		return DeckInfo{}, err
 	}
 	defer resp.Body.Close()
-	var res deckShowResponse
+	var res DeckInfo
 	return res, json.NewDecoder(resp.Body).Decode(&res)
 }
 
-func (r *remoteStore) listDecks() ([]deckListItem, error) {
+func (r *remoteStore) listDecks() ([]DeckListItem, error) {
 	resp, err := r.do("GET", "/decks", nil, "")
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	var items []deckListItem
+	var items []DeckListItem
 	return items, json.NewDecoder(resp.Body).Decode(&items)
 }
 

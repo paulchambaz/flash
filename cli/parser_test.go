@@ -18,7 +18,7 @@ func writeTempDeck(t *testing.T, content string) string {
 
 func TestParseDeckSingleCard(t *testing.T) {
 	path := writeTempDeck(t, "Concept A\nReference line 1\n")
-	cards, err := parseDeck(path)
+	cards, err := ParseDeck(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestParseDeckSingleCard(t *testing.T) {
 
 func TestParseDeckMultipleCards(t *testing.T) {
 	content := "Concept A\nRef A\n\nConcept B\nRef B\n"
-	cards, err := parseDeck(writeTempDeck(t, content))
+	cards, err := ParseDeck(writeTempDeck(t, content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestParseDeckMultipleCards(t *testing.T) {
 
 func TestParseDeckMultilineReference(t *testing.T) {
 	content := "Question\nLine 1\nLine 2\nLine 3\n"
-	cards, err := parseDeck(writeTempDeck(t, content))
+	cards, err := ParseDeck(writeTempDeck(t, content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestParseDeckMultilineReference(t *testing.T) {
 
 func TestParseDeckWhitespaceTrimmed(t *testing.T) {
 	content := "  Concept  \n  Reference  \n"
-	cards, err := parseDeck(writeTempDeck(t, content))
+	cards, err := ParseDeck(writeTempDeck(t, content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestParseDeckWhitespaceTrimmed(t *testing.T) {
 
 func TestParseDeckEmptyBlocksSkipped(t *testing.T) {
 	content := "\n\nConcept A\nRef A\n\n\n\nConcept B\nRef B\n\n"
-	cards, err := parseDeck(writeTempDeck(t, content))
+	cards, err := ParseDeck(writeTempDeck(t, content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestParseDeckEmptyBlocksSkipped(t *testing.T) {
 
 func TestParseDeckConceptOnlySkipped(t *testing.T) {
 	content := "ConceptOnly\n\nConcept B\nRef B\n"
-	cards, err := parseDeck(writeTempDeck(t, content))
+	cards, err := ParseDeck(writeTempDeck(t, content))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,14 +105,14 @@ func TestParseDeckConceptOnlySkipped(t *testing.T) {
 }
 
 func TestParseDeckFileNotFound(t *testing.T) {
-	_, err := parseDeck("/nonexistent/path/deck.md")
+	_, err := ParseDeck("/nonexistent/path/deck.md")
 	if err == nil {
 		t.Error("expected error for missing file")
 	}
 }
 
 func TestParseDeckEmpty(t *testing.T) {
-	cards, err := parseDeck(writeTempDeck(t, ""))
+	cards, err := ParseDeck(writeTempDeck(t, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestParseDeckEmpty(t *testing.T) {
 
 func TestParseDeckFrontMatter(t *testing.T) {
 	path := writeTempDeck(t, "---\nretention: 0.85\n# comment\nworking_set: 3\n---\n\nQ1\nA1\n\nQ2\nA2\n")
-	cards, settings, err := parseDeckFile(path)
+	cards, settings, err := ParseDeckFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestParseDeckFrontMatterErrors(t *testing.T) {
 		"no colon":    "---\nretention\n---\nQ\nA\n",
 		"not closed":  "---\nretention: 0.9\nQ\nA\n",
 	} {
-		if _, _, err := parseDeckFile(writeTempDeck(t, content)); err == nil {
+		if _, _, err := ParseDeckFile(writeTempDeck(t, content)); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
 	}
@@ -150,7 +150,7 @@ func TestParseDeckFrontMatterErrors(t *testing.T) {
 
 func TestParseDeckDashesInsideCard(t *testing.T) {
 	// "---" after the first card is plain content, not front matter.
-	cards, settings, err := parseDeckFile(writeTempDeck(t, "Q\nA\n---\n"))
+	cards, settings, err := ParseDeckFile(writeTempDeck(t, "Q\nA\n---\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

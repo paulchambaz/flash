@@ -32,7 +32,7 @@ func newTestWebServer(t *testing.T) (srv *httptest.Server, s *flashServer, down 
 		dataDir: t.TempDir(),
 		dbs:     make(map[string]*DB),
 		web:     true,
-		evalCfg: evalConfig{ollamaURL: ollama.URL, threshold: 0.7},
+		evalCfg: EvalConfig{OllamaURL: ollama.URL, Threshold: 0.7},
 	}
 	if _, err := s.pushDeck("d", []byte("Question\nThe **answer** is here.\n"), true); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func reviewCount(t *testing.T, s *flashServer) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reviews, err := db.allReviews()
+	reviews, err := db.Reviews()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func answerForm(t *testing.T, s *flashServer) url.Values {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := db.next("d")
+	n, err := db.Next("d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestWebRefusesCrossOriginPost(t *testing.T) {
 }
 
 func TestRenderReference(t *testing.T) {
-	out, err := renderReference(
+	out, err := RenderReference(
 		"**alpha** and **beta** with $x_i$\n<font color=\"#f00\">red</font> List<T> <script>alert(1)</script>\n\n<div onclick=\"x()\">\n[l](javascript:alert(1))",
 		"alpha", 0.7)
 	if err != nil {
@@ -230,7 +230,7 @@ func TestWebSettings(t *testing.T) {
 	}
 
 	bad := s.parsePrefs(func(string) string { return "99" })
-	if bad.Theme != "black" || bad.Accent != 6 || bad.Threshold != s.evalCfg.threshold {
+	if bad.Theme != "black" || bad.Accent != 6 || bad.Threshold != s.evalCfg.Threshold {
 		t.Errorf("bad values accepted: %+v", bad)
 	}
 }

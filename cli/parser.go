@@ -12,20 +12,20 @@ type Card struct {
 	Reference string
 }
 
-// parseDeck returns the cards of a deck, ignoring its front matter.
-func parseDeck(path string) ([]Card, error) {
-	cards, _, err := parseDeckFile(path)
+// ParseDeck returns the cards of a deck, ignoring its front matter.
+func ParseDeck(path string) ([]Card, error) {
+	cards, _, err := ParseDeckFile(path)
 	return cards, err
 }
 
-// parseDeckFile parses a deck: an optional front matter with per-deck settings,
+// ParseDeckFile parses a deck: an optional front matter with per-deck settings,
 // then cards separated by blank lines (first line = concept, rest = reference).
 //
 //	---
 //	retention: 0.9
 //	working_set: 4
 //	---
-func parseDeckFile(path string) ([]Card, map[string]string, error) {
+func ParseDeckFile(path string) ([]Card, map[string]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open %s: %w", path, err)
@@ -92,7 +92,7 @@ func parseDeckFile(path string) ([]Card, map[string]string, error) {
 	}
 	flush()
 
-	if _, err := defaultParams().apply(settings); err != nil {
+	if _, err := DefaultParams().Apply(settings); err != nil {
 		return nil, nil, fmt.Errorf("%s: front matter: %w", path, err)
 	}
 	return cards, settings, nil

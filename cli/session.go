@@ -15,22 +15,22 @@ import (
 // fsrs.go. There is no global switch: each card moves on its own, and the cap
 // K only gates NEW → LEARNING, never the total number of cards studied.
 
-type phase int
+type Phase int
 
 const (
-	phaseNew phase = iota
-	phaseLearning
-	phaseReview
-	phaseRelearning
+	PhaseNew Phase = iota
+	PhaseLearning
+	PhaseReview
+	PhaseRelearning
 )
 
-func (p phase) String() string {
+func (p Phase) String() string {
 	switch p {
-	case phaseLearning:
+	case PhaseLearning:
 		return "learning"
-	case phaseReview:
+	case PhaseReview:
 		return "review"
-	case phaseRelearning:
+	case PhaseRelearning:
 		return "relearning"
 	default:
 		return "new"
@@ -38,10 +38,10 @@ func (p phase) String() string {
 }
 
 const (
-	// minLag: a failed card waits for at least this many other answers, so it
+	// MinLag: a failed card waits for at least this many other answers, so it
 	// is retrieved from long-term memory rather than read back from the
 	// immediate memory of the reference just shown.
-	minLag = 2
+	MinLag = 2
 	// firstStepDelay: delay after the first success; each further step is 10×
 	// longer (1 min, 10 min, …).
 	firstStepDelay = time.Minute
@@ -59,27 +59,27 @@ func stepDelay(j int) time.Duration {
 }
 
 // parked: a learning card on a long timer no longer occupies the working set.
-func parked(c CardState) bool { return acquiring(c) && c.Step >= 2 }
+func parked(c CardState) bool { return Acquiring(c) && c.Step >= 2 }
 
-// acquiring: the card is in phase 1 (first learning, or re-learning after a lapse).
-func acquiring(c CardState) bool { return c.Phase == phaseLearning || c.Phase == phaseRelearning }
+// Acquiring: the card is in phase 1 (first learning, or re-learning after a lapse).
+func Acquiring(c CardState) bool { return c.Phase == PhaseLearning || c.Phase == PhaseRelearning }
 
 // inWorkingSet: cards being actively learned, counted against K.
 func inWorkingSet(c CardState) bool {
-	return acquiring(c) && c.Step < 2
+	return Acquiring(c) && c.Step < 2
 }
 
-// cardSource tells why a card was picked.
-type cardSource string
+// Source tells why a card was picked.
+type Source string
 
 const (
-	sourceLearning cardSource = "learning" // acquisition or relearning
-	sourceDue      cardSource = "due"      // review due today
-	sourceNew      cardSource = "new"      // first time seen
-	sourceEarly    cardSource = "early"    // everything due is done: early review
+	SourceLearning Source = "learning" // acquisition or relearning
+	SourceDue      Source = "due"      // review due today
+	SourceNew      Source = "new"      // first time seen
+	SourceEarly    Source = "early"    // everything due is done: early review
 )
 
-type sessionCounts struct {
+type Counts struct {
 	New      int `json:"new"`
 	Learning int `json:"learning"` // working set + parked
 	Due      int `json:"due"`
@@ -88,18 +88,18 @@ type sessionCounts struct {
 	WorkingMax int `json:"working_max"`
 }
 
-func countCards(cards []CardState, now time.Time, p params) sessionCounts {
-	n := sessionCounts{WorkingMax: p.WorkingSet}
+func countCards(cards []CardState, now time.Time, p Params) Counts {
+	n := Counts{WorkingMax: p.WorkingSet}
 	for _, c := range cards {
 		if inWorkingSet(c) {
 			n.Working++
 		}
 		switch c.Phase {
-		case phaseNew:
+		case PhaseNew:
 			n.New++
-		case phaseLearning, phaseRelearning:
+		case PhaseLearning, PhaseRelearning:
 			n.Learning++
-		case phaseReview:
+		case PhaseReview:
 			if c.DueDate == nil || !c.DueDate.After(now) {
 				n.Due++
 			}
@@ -126,7 +126,7 @@ func cardR(c CardState, now time.Time) float64 {
 //  4. a new card, if the working set has room
 //  5. an early review, lowest retrievability first
 //  6. anything else, so the user is never kept waiting
-func pickNext(cards []CardState, turn int64, now time.Time, p params) (int, cardSource) {
+func pickNext(cards []CardState, turn int64, now time.Time, p Params) (int, Source) {
 	if len(cards) == 0 {
 		return -1, ""
 	}
@@ -142,16 +142,16 @@ func pickNext(cards []CardState, turn int64, now time.Time, p params) (int, card
 	byDue := func(a, b CardState) bool { return a.DueDate.Before(*b.DueDate) }
 	byLastTurn := func(a, b CardState) bool { return a.LastTurn < b.LastTurn }
 	byR := func(a, b CardState) bool { return cardR(a, now) < cardR(b, now) }
-	lagOK := func(c CardState) bool { return turn-c.LastTurn >= minLag }
+	lagOK := func(c CardState) bool { return turn-c.LastTurn >= MinLag }
 
 	if i := best(func(c CardState) bool { return parked(c) && dueAt(c, now) }, byDue); i >= 0 {
-		return i, sourceLearning
+		return i, SourceLearning
 	}
 	if i := best(func(c CardState) bool { return inWorkingSet(c) && lagOK(c) && dueAt(c, now) }, byLastTurn); i >= 0 {
-		return i, sourceLearning
+		return i, SourceLearning
 	}
-	if i := best(func(c CardState) bool { return c.Phase == phaseReview && dueAt(c, now) }, byR); i >= 0 {
-		return i, sourceDue
+	if i := best(func(c CardState) bool { return c.Phase == PhaseReview && dueAt(c, now) }, byR); i >= 0 {
+		return i, SourceDue
 	}
 	working := 0
 	for _, c := range cards {
@@ -161,20 +161,20 @@ func pickNext(cards []CardState, turn int64, now time.Time, p params) (int, card
 	}
 	if working < p.WorkingSet {
 		// New cards come in deck order.
-		if i := best(func(c CardState) bool { return c.Phase == phaseNew }, func(a, b CardState) bool { return a.ID < b.ID }); i >= 0 {
-			return i, sourceNew
+		if i := best(func(c CardState) bool { return c.Phase == PhaseNew }, func(a, b CardState) bool { return a.ID < b.ID }); i >= 0 {
+			return i, SourceNew
 		}
 	}
 	if i := best(func(c CardState) bool {
-		return c.Phase == phaseReview && c.LastReview != nil && now.Sub(*c.LastReview) >= earlyGap
+		return c.Phase == PhaseReview && c.LastReview != nil && now.Sub(*c.LastReview) >= earlyGap
 	}, byR); i >= 0 {
-		return i, sourceEarly
+		return i, SourceEarly
 	}
 
 	// Fallback: nothing is ready. Prefer the card that will be ready soonest,
 	// avoid repeating the card just answered, and only then take a new card.
 	justAnswered := func(c CardState) bool { return c.Reps > 0 && c.LastTurn == turn && len(cards) > 1 }
-	i := best(func(c CardState) bool { return c.Phase != phaseNew && !justAnswered(c) }, func(a, b CardState) bool {
+	i := best(func(c CardState) bool { return c.Phase != PhaseNew && !justAnswered(c) }, func(a, b CardState) bool {
 		return dueTime(a).Before(dueTime(b))
 	})
 	if i < 0 {
@@ -183,11 +183,11 @@ func pickNext(cards []CardState, turn int64, now time.Time, p params) (int, card
 	if i < 0 {
 		i = 0
 	}
-	src := sourceEarly
+	src := SourceEarly
 	if inWorkingSet(cards[i]) || parked(cards[i]) {
-		src = sourceLearning
-	} else if cards[i].Phase == phaseNew {
-		src = sourceNew
+		src = SourceLearning
+	} else if cards[i].Phase == PhaseNew {
+		src = SourceNew
 	}
 	return i, src
 }
@@ -199,33 +199,33 @@ func dueTime(c CardState) time.Time {
 	return *c.DueDate
 }
 
-// schedResult describes what happened to a card after an answer.
-type schedResult struct {
-	phase        phase
-	grade        grade
-	stability    float64 // days (0 while in acquisition)
-	difficulty   float64
-	intervalDays float64
-	nextDue      time.Time
-	// inSession: the card is still in phase 1 and will come back this sitting.
-	inSession bool
-	// retrievability at the time of the answer (review phase only, else -1).
-	retrievability float64
+// Schedule describes what happened to a card after an answer.
+type Schedule struct {
+	Phase        Phase
+	Grade        Grade
+	Stability    float64 // days (0 while in acquisition)
+	Difficulty   float64
+	IntervalDays float64
+	NextDue      time.Time
+	// InSession: the card is still in phase 1 and will come back this sitting.
+	InSession bool
+	// Retrievability at the time of the answer (review phase only, else -1).
+	Retrievability float64
 }
 
 // applyAnswer updates a card after an answer and returns the outcome.
 // The card's LastTurn, LastReview, Reps are updated too.
-func applyAnswer(c *CardState, correct bool, accuracy float64, now time.Time, turn int64, p params) schedResult {
+func applyAnswer(c *CardState, correct bool, accuracy float64, now time.Time, turn int64, p Params) Schedule {
 	g := gradeOf(correct, accuracy)
-	res := schedResult{grade: g, retrievability: -1}
+	res := Schedule{Grade: g, Retrievability: -1}
 
 	switch c.Phase {
-	case phaseNew, phaseLearning, phaseRelearning:
+	case PhaseNew, PhaseLearning, PhaseRelearning:
 		// Phase 1, the same for a new card and a lapsed one: the card enters
 		// the DSR model only after Criterion spaced successes in a row.
-		relearning := c.Phase == phaseRelearning
+		relearning := c.Phase == PhaseRelearning
 		if !relearning {
-			c.Phase = phaseLearning
+			c.Phase = PhaseLearning
 		}
 		if !correct {
 			c.Step = 0
@@ -235,7 +235,7 @@ func applyAnswer(c *CardState, correct bool, accuracy float64, now time.Time, tu
 			c.Step++
 			if c.Step >= p.Criterion {
 				c.Step = 0
-				c.Phase = phaseReview
+				c.Phase = PhaseReview
 				s0, d0 := graduationState(c.Fails, p.Difficulty)
 				if relearning {
 					// Keep what the lapse left (it knew the card before),
@@ -250,13 +250,13 @@ func applyAnswer(c *CardState, correct bool, accuracy float64, now time.Time, tu
 			}
 		}
 
-	case phaseReview:
+	case PhaseReview:
 		elapsed := 0.0
 		if c.LastReview != nil {
 			elapsed = now.Sub(*c.LastReview).Hours() / 24
 		}
 		r := retrievability(elapsed, c.Stability)
-		res.retrievability = r
+		res.Retrievability = r
 		sameDay := elapsed < 1
 		if correct {
 			if sameDay {
@@ -268,13 +268,13 @@ func applyAnswer(c *CardState, correct bool, accuracy float64, now time.Time, tu
 			c.DueDate = timePtr(now.Add(reviewInterval(c.Stability, p)))
 		} else {
 			if sameDay {
-				c.Stability = math.Min(c.Stability, stabilityShortTerm(c.Stability, gradeAgain))
+				c.Stability = math.Min(c.Stability, stabilityShortTerm(c.Stability, GradeAgain))
 			} else {
 				c.Stability = stabilityAfterLapse(c.Stability, c.Difficulty, r)
 			}
-			c.Difficulty = nextDifficulty(c.Difficulty, gradeAgain)
+			c.Difficulty = nextDifficulty(c.Difficulty, GradeAgain)
 			c.Lapses++
-			c.Phase = phaseRelearning
+			c.Phase = PhaseRelearning
 			c.Step = 0
 			c.DueDate = timePtr(now)
 		}
@@ -285,27 +285,27 @@ func applyAnswer(c *CardState, correct bool, accuracy float64, now time.Time, tu
 	c.LastTurn = turn
 	c.LastReview = timePtr(now)
 
-	res.phase = c.Phase
-	res.stability = c.Stability
-	res.difficulty = c.Difficulty
-	res.nextDue = *c.DueDate
-	res.intervalDays = c.DueDate.Sub(now).Hours() / 24
-	res.inSession = c.Phase == phaseLearning || c.Phase == phaseRelearning
+	res.Phase = c.Phase
+	res.Stability = c.Stability
+	res.Difficulty = c.Difficulty
+	res.NextDue = *c.DueDate
+	res.IntervalDays = c.DueDate.Sub(now).Hours() / 24
+	res.InSession = c.Phase == PhaseLearning || c.Phase == PhaseRelearning
 	return res
 }
 
-func reviewInterval(stability float64, p params) time.Duration {
+func reviewInterval(stability float64, p Params) time.Duration {
 	days := intervalDays(stability, p.Retention, minReviewInterval.Hours()/24, p.MaxIntervalDays)
 	return time.Duration(days * float64(24*time.Hour))
 }
 
 func timePtr(t time.Time) *time.Time { return &t }
 
-// nextCard is what a client needs to show the next question.
-type nextCard struct {
+// Next is what a client needs to show the next question.
+type Next struct {
 	Card   *CardState    `json:"card"`
-	Source cardSource    `json:"source"`
-	Counts sessionCounts `json:"counts"`
+	Source Source    `json:"source"`
+	Counts Counts `json:"counts"`
 	// Criterion is the number of successes that validates a new card.
 	Criterion int `json:"criterion"`
 }

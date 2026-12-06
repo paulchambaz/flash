@@ -13,7 +13,7 @@ import (
 
 type DB struct {
 	conn     *sql.DB
-	defaults params           // from flash.cfg; deck front matter overrides them
+	defaults Params           // from flash.cfg; deck front matter overrides them
 	now      func() time.Time // injectable clock for tests
 }
 
@@ -22,7 +22,7 @@ type CardState struct {
 	Deck       string
 	Concept    string
 	Reference  string
-	Phase      phase
+	Phase      Phase
 	Step       int     // successes so far in the current acquisition run
 	Fails      int     // failures before graduation (difficulty evidence)
 	Stability  float64 // days (review phase)
@@ -40,15 +40,15 @@ type Review struct {
 	KeywordsScore   float64
 	Accuracy        float64
 	Correct         bool
-	Phase           phase // phase before the answer
-	Grade           grade
+	Phase           Phase // phase before the answer
+	Grade           Grade
 	Retrievability  float64 // predicted R at answer time (review phase), else -1
 	StabilityBefore float64
 	StabilityAfter  float64
 	IntervalDays    float64
 }
 
-func openDB(path string, defaults params) (*DB, error) {
+func Open(path string, defaults Params) (*DB, error) {
 	conn, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
@@ -62,7 +62,7 @@ func openDB(path string, defaults params) (*DB, error) {
 	return db, db.migrate()
 }
 
-func (db *DB) close() error { return db.conn.Close() }
+func (db *DB) Close() error { return db.conn.Close() }
 
 func (db *DB) migrate() error {
 	if _, err := db.conn.Exec(`
@@ -168,12 +168,12 @@ func (db *DB) migrateV3() error {
 	if _, err := db.conn.Exec(`
 		UPDATE cards SET phase = ?, step = 0, fails = 0,
 		       stability = MAX(stability / 1440.0, 0.04), difficulty = ?
-		WHERE reps > 0`, phaseReview, defaultParams().Difficulty); err != nil {
+		WHERE reps > 0`, PhaseReview, DefaultParams().Difficulty); err != nil {
 		return err
 	}
 	_, err := db.conn.Exec(`
 		UPDATE cards SET phase = ?, step = 0, fails = 0, stability = 0, difficulty = 0
-		WHERE reps = 0`, phaseNew)
+		WHERE reps = 0`, PhaseNew)
 	return err
 }
 
@@ -215,7 +215,7 @@ func refHash(reference string) string {
 const resetCardSQL = `phase = 0, step = 0, fails = 0, stability = 0, difficulty = 0,
 	reps = 0, lapses = 0, last_turn = 0, last_review = NULL, due_date = NULL`
 
-func (db *DB) syncCards(deck string, cards []Card) error {
+func (db *DB) Sync(deck string, cards []Card) error {
 	incoming := make(map[string]Card, len(cards))
 	for _, c := range cards {
 		incoming[c.Concept] = c
@@ -277,10 +277,10 @@ func (db *DB) syncCards(deck string, cards []Card) error {
 	return nil
 }
 
-// saveSettings replaces the deck's front-matter settings. They are validated
+// SaveSettings replaces the deck's front-matter settings. They are validated
 // first, so a bad deck header is reported at sync time.
-func (db *DB) saveSettings(deck string, settings map[string]string) error {
-	if _, err := db.defaults.apply(settings); err != nil {
+func (db *DB) SaveSettings(deck string, settings map[string]string) error {
+	if _, err := db.defaults.Apply(settings); err != nil {
 		return err
 	}
 	if _, err := db.conn.Exec(`DELETE FROM deck_settings WHERE deck = ?`, deck); err != nil {
@@ -295,25 +295,25 @@ func (db *DB) saveSettings(deck string, settings map[string]string) error {
 	return nil
 }
 
-// deckParams returns the defaults overridden by the deck's settings.
-func (db *DB) deckParams(deck string) (params, error) {
+// Params returns the defaults overridden by the deck's settings.
+func (db *DB) Params(deck string) (Params, error) {
 	rows, err := db.conn.Query(`SELECT key, value FROM deck_settings WHERE deck = ?`, deck)
 	if err != nil {
-		return params{}, err
+		return Params{}, err
 	}
 	defer rows.Close()
 	settings := map[string]string{}
 	for rows.Next() {
 		var k, v string
 		if err := rows.Scan(&k, &v); err != nil {
-			return params{}, err
+			return Params{}, err
 		}
 		settings[k] = v
 	}
 	if err := rows.Err(); err != nil {
-		return params{}, err
+		return Params{}, err
 	}
-	return db.defaults.apply(settings)
+	return db.defaults.Apply(settings)
 }
 
 const cardColumns = `id, deck, concept, reference, phase, step, fails, stability, difficulty,
@@ -359,8 +359,8 @@ func (db *DB) deckCards(deck string) ([]CardState, error) {
 	return db.queryCards(`SELECT `+cardColumns+` FROM cards WHERE deck = ? ORDER BY id`, deck)
 }
 
-// dueCards lists cards that are new or due now (any phase).
-func (db *DB) dueCards(deck string) ([]CardState, error) {
+// DueCards lists cards that are new or due now (any phase).
+func (db *DB) DueCards(deck string) ([]CardState, error) {
 	return db.queryCards(`
 		SELECT `+cardColumns+` FROM cards
 		WHERE deck = ? AND (due_date IS NULL OR due_date <= ?)
@@ -368,7 +368,7 @@ func (db *DB) dueCards(deck string) ([]CardState, error) {
 	`, deck, db.now().UTC())
 }
 
-func (db *DB) getCard(id int64) (CardState, error) {
+func (db *DB) GetCard(id int64) (CardState, error) {
 	return scanCard(db.conn.QueryRow(`SELECT `+cardColumns+` FROM cards WHERE id = ?`, id))
 }
 
@@ -381,22 +381,22 @@ func (db *DB) deckTurn(deck string) (int64, error) {
 	return turn, err
 }
 
-// next picks the card to show now. Card is nil only for an empty deck.
-func (db *DB) next(deck string) (nextCard, error) {
+// Next picks the card to show now. Card is nil only for an empty deck.
+func (db *DB) Next(deck string) (Next, error) {
 	cards, err := db.deckCards(deck)
 	if err != nil {
-		return nextCard{}, err
+		return Next{}, err
 	}
-	p, err := db.deckParams(deck)
+	p, err := db.Params(deck)
 	if err != nil {
-		return nextCard{}, err
+		return Next{}, err
 	}
 	turn, err := db.deckTurn(deck)
 	if err != nil {
-		return nextCard{}, err
+		return Next{}, err
 	}
 	now := db.now().UTC()
-	out := nextCard{Counts: countCards(cards, now, p), Criterion: p.Criterion}
+	out := Next{Counts: countCards(cards, now, p), Criterion: p.Criterion}
 	if i, src := pickNext(cards, turn, now, p); i >= 0 {
 		out.Card = &cards[i]
 		out.Source = src
@@ -404,19 +404,19 @@ func (db *DB) next(deck string) (nextCard, error) {
 	return out, nil
 }
 
-func (db *DB) submitReview(cardID int64, correct bool, accuracy, keywordsScore float64) (schedResult, error) {
-	card, err := db.getCard(cardID)
+func (db *DB) SubmitReview(cardID int64, correct bool, accuracy, keywordsScore float64) (Schedule, error) {
+	card, err := db.GetCard(cardID)
 	if err != nil {
-		return schedResult{}, fmt.Errorf("get card: %w", err)
+		return Schedule{}, fmt.Errorf("get card: %w", err)
 	}
-	p, err := db.deckParams(card.Deck)
+	p, err := db.Params(card.Deck)
 	if err != nil {
-		return schedResult{}, fmt.Errorf("deck params: %w", err)
+		return Schedule{}, fmt.Errorf("deck params: %w", err)
 	}
 
 	tx, err := db.conn.Begin()
 	if err != nil {
-		return schedResult{}, err
+		return Schedule{}, err
 	}
 	defer tx.Rollback()
 
@@ -425,7 +425,7 @@ func (db *DB) submitReview(cardID int64, correct bool, accuracy, keywordsScore f
 		INSERT INTO deck_state (deck, turn) VALUES (?, 1)
 		ON CONFLICT(deck) DO UPDATE SET turn = turn + 1
 		RETURNING turn`, card.Deck).Scan(&turn); err != nil {
-		return schedResult{}, fmt.Errorf("advance turn: %w", err)
+		return Schedule{}, fmt.Errorf("advance turn: %w", err)
 	}
 
 	now := db.now().UTC()
@@ -439,7 +439,7 @@ func (db *DB) submitReview(cardID int64, correct bool, accuracy, keywordsScore f
 		WHERE id=?`,
 		card.Phase, card.Step, card.Fails, card.Stability, card.Difficulty, card.Reps, card.Lapses,
 		card.LastTurn, card.LastReview, card.DueDate, card.ID); err != nil {
-		return schedResult{}, fmt.Errorf("update card: %w", err)
+		return Schedule{}, fmt.Errorf("update card: %w", err)
 	}
 	if err := addReview(tx, Review{
 		CardID:          cardID,
@@ -448,13 +448,13 @@ func (db *DB) submitReview(cardID int64, correct bool, accuracy, keywordsScore f
 		Accuracy:        accuracy,
 		Correct:         correct,
 		Phase:           before.Phase,
-		Grade:           sr.grade,
-		Retrievability:  sr.retrievability,
+		Grade:           sr.Grade,
+		Retrievability:  sr.Retrievability,
 		StabilityBefore: before.Stability,
 		StabilityAfter:  card.Stability,
-		IntervalDays:    sr.intervalDays,
+		IntervalDays:    sr.IntervalDays,
 	}); err != nil {
-		return schedResult{}, fmt.Errorf("add review: %w", err)
+		return Schedule{}, fmt.Errorf("add review: %w", err)
 	}
 	return sr, tx.Commit()
 }
@@ -470,7 +470,7 @@ func addReview(tx *sql.Tx, r Review) error {
 	return err
 }
 
-func (db *DB) resetDeck(deck string) error {
+func (db *DB) Reset(deck string) error {
 	if _, err := db.conn.Exec(`
 		DELETE FROM reviews WHERE card_id IN (SELECT id FROM cards WHERE deck = ?)
 	`, deck); err != nil {
@@ -483,14 +483,14 @@ func (db *DB) resetDeck(deck string) error {
 	return err
 }
 
-func (db *DB) deckTotal(deck string) (int, error) {
+func (db *DB) Total(deck string) (int, error) {
 	var n int
 	err := db.conn.QueryRow(`SELECT COUNT(*) FROM cards WHERE deck = ?`, deck).Scan(&n)
 	return n, err
 }
 
-// dueCount: cards that are new or due now.
-func (db *DB) dueCount(deck string) (int, error) {
+// DueCount: cards that are new or due now.
+func (db *DB) DueCount(deck string) (int, error) {
 	var n int
 	err := db.conn.QueryRow(`
 		SELECT COUNT(*) FROM cards
@@ -518,7 +518,7 @@ func scanNullTime(s sql.NullString) (*time.Time, error) {
 	return nil, fmt.Errorf("cannot parse time: %q", s.String)
 }
 
-func (db *DB) lastReviewTime(deck string) (*time.Time, error) {
+func (db *DB) LastReview(deck string) (*time.Time, error) {
 	var s sql.NullString
 	err := db.conn.QueryRow(`
 		SELECT MAX(r.reviewed_at) FROM reviews r
@@ -542,7 +542,7 @@ type DeckStats struct {
 	LastReview   *time.Time
 }
 
-func (db *DB) deckStats(deck string) (DeckStats, error) {
+func (db *DB) Stats(deck string) (DeckStats, error) {
 	var s DeckStats
 
 	row := db.conn.QueryRow(`
@@ -553,7 +553,7 @@ func (db *DB) deckStats(deck string) (DeckStats, error) {
 			COALESCE(SUM(CASE WHEN due_date IS NULL OR due_date <= ? THEN 1 ELSE 0 END), 0),
 			AVG(CASE WHEN phase = ? THEN stability ELSE NULL END)
 		FROM cards WHERE deck = ?
-	`, phaseNew, phaseLearning, phaseRelearning, db.now().UTC(), phaseReview, deck)
+	`, PhaseNew, PhaseLearning, PhaseRelearning, db.now().UTC(), PhaseReview, deck)
 	var avgStab sql.NullFloat64
 	if err := row.Scan(&s.Total, &s.New, &s.Learning, &s.Due, &avgStab); err != nil {
 		return DeckStats{}, err
@@ -582,7 +582,7 @@ func (db *DB) deckStats(deck string) (DeckStats, error) {
 	}
 
 	var err error
-	s.LastReview, err = db.lastReviewTime(deck)
+	s.LastReview, err = db.LastReview(deck)
 	if err != nil {
 		return DeckStats{}, err
 	}
@@ -595,7 +595,7 @@ type ReviewEntry struct {
 	IntervalDays float64
 }
 
-func (db *DB) allReviews() ([]ReviewEntry, error) {
+func (db *DB) Reviews() ([]ReviewEntry, error) {
 	rows, err := db.conn.Query(
 		`SELECT card_id, reviewed_at, interval_days FROM reviews ORDER BY card_id, reviewed_at`)
 	if err != nil {

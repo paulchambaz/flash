@@ -11,14 +11,14 @@ type sim struct {
 	cards []CardState
 	turn  int64
 	now   time.Time
-	p     params
+	p     Params
 	// answerTime: time spent per card (typing + LLM evaluation).
 	answerTime time.Duration
 	shown      []int64
-	sources    []cardSource
+	sources    []Source
 }
 
-func newSim(t *testing.T, n int, p params) *sim {
+func newSim(t *testing.T, n int, p Params) *sim {
 	cards := make([]CardState, n)
 	for i := range cards {
 		cards[i] = CardState{ID: int64(i + 1), Concept: "c"}
@@ -27,7 +27,7 @@ func newSim(t *testing.T, n int, p params) *sim {
 }
 
 // step shows the next card and answers it with answer(card).
-func (s *sim) step(answer func(c CardState) bool) (*CardState, cardSource, schedResult) {
+func (s *sim) step(answer func(c CardState) bool) (*CardState, Source, Schedule) {
 	s.t.Helper()
 	i, src := pickNext(s.cards, s.turn, s.now, s.p)
 	if i < 0 {
@@ -54,7 +54,7 @@ func (s *sim) working() int {
 
 func (s *sim) allGraduated() bool {
 	for _, c := range s.cards {
-		if c.Phase != phaseReview {
+		if c.Phase != PhaseReview {
 			return false
 		}
 	}
@@ -66,7 +66,7 @@ func (s *sim) allGraduated() bool {
 func learner(c CardState) bool { return c.Reps > 0 }
 
 func TestFirstPassWorkingSetCap(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	s := newSim(t, 20, p)
 	for range 400 {
 		if s.allGraduated() {
@@ -92,21 +92,21 @@ func TestFirstPassWorkingSetCap(t *testing.T) {
 }
 
 func TestFailedCardComesBackAfterLag(t *testing.T) {
-	s := newSim(t, 10, defaultParams())
+	s := newSim(t, 10, DefaultParams())
 	first, _, _ := s.step(func(CardState) bool { return false })
-	for k := 0; k < minLag; k++ {
+	for k := 0; k < MinLag; k++ {
 		c, _, _ := s.step(func(CardState) bool { return false })
 		if c.ID == first.ID {
-			t.Fatalf("failed card came back after %d cards, want %d", k, minLag)
+			t.Fatalf("failed card came back after %d cards, want %d", k, MinLag)
 		}
 	}
-	if c, src, _ := s.step(learner); c.ID != first.ID || src != sourceLearning {
-		t.Errorf("after %d cards, got card %d (%s), want failed card %d", minLag, c.ID, src, first.ID)
+	if c, src, _ := s.step(learner); c.ID != first.ID || src != SourceLearning {
+		t.Errorf("after %d cards, got card %d (%s), want failed card %d", MinLag, c.ID, src, first.ID)
 	}
 }
 
 func TestParkedCardPriority(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	s := newSim(t, 30, p)
 	// Bring card 1 to step 2 (parked on a 10-min timer).
 	c := &s.cards[0]
@@ -121,36 +121,36 @@ func TestParkedCardPriority(t *testing.T) {
 		t.Fatal("parked card shown before its timer expired")
 	}
 	s.now = s.now.Add(10 * time.Minute)
-	if i, src := pickNext(s.cards, s.turn, s.now, p); i != 0 || src != sourceLearning {
+	if i, src := pickNext(s.cards, s.turn, s.now, p); i != 0 || src != SourceLearning {
 		t.Errorf("expired parked card should come first, got index %d (%s)", i, src)
 	}
 	// Third success validates the card.
 	sr := applyAnswer(c, true, 1, s.now, 3, p)
-	if c.Phase != phaseReview || sr.inSession {
+	if c.Phase != PhaseReview || sr.InSession {
 		t.Errorf("card should graduate after %d successes, got phase %v", p.Criterion, c.Phase)
 	}
-	if got := sr.nextDue.Sub(s.now); got < 23*time.Hour || got > 25*time.Hour {
+	if got := sr.NextDue.Sub(s.now); got < 23*time.Hour || got > 25*time.Hour {
 		t.Errorf("graduation with 0 fails should give ≈1 day, got %v", got)
 	}
 }
 
 func TestCriterionTwo(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	p.Criterion = 2
 	c := CardState{ID: 1}
 	now := time.Now()
 	applyAnswer(&c, true, 1, now, 1, p)
-	if c.Phase != phaseLearning {
+	if c.Phase != PhaseLearning {
 		t.Fatalf("one success: phase %v, want learning", c.Phase)
 	}
 	applyAnswer(&c, true, 1, now.Add(time.Minute), 2, p)
-	if c.Phase != phaseReview {
+	if c.Phase != PhaseReview {
 		t.Errorf("two successes with κ=2: phase %v, want review", c.Phase)
 	}
 }
 
 func TestFailureResetsAcquisition(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	c := CardState{ID: 1}
 	now := time.Now()
 	applyAnswer(&c, true, 1, now, 1, p)
@@ -162,26 +162,26 @@ func TestFailureResetsAcquisition(t *testing.T) {
 }
 
 func TestDueReviewBeforeNew(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	now := time.Now()
 	past := now.Add(-48 * time.Hour)
 	cards := []CardState{
 		{ID: 1},
-		{ID: 2, Phase: phaseReview, Stability: 1, Difficulty: 5, Reps: 3, LastReview: &past, DueDate: timePtr(now.Add(-time.Hour))},
+		{ID: 2, Phase: PhaseReview, Stability: 1, Difficulty: 5, Reps: 3, LastReview: &past, DueDate: timePtr(now.Add(-time.Hour))},
 	}
-	if i, src := pickNext(cards, 10, now, p); i != 1 || src != sourceDue {
+	if i, src := pickNext(cards, 10, now, p); i != 1 || src != SourceDue {
 		t.Errorf("got %d (%s), want due review first", i, src)
 	}
 }
 
 func TestDueReviewsLowestRFirst(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	now := time.Now()
 	recent, old := now.Add(-24*time.Hour), now.Add(-10*24*time.Hour)
 	due := timePtr(now.Add(-time.Minute))
 	cards := []CardState{
-		{ID: 1, Phase: phaseReview, Stability: 1, Reps: 1, LastReview: &recent, DueDate: due},
-		{ID: 2, Phase: phaseReview, Stability: 1, Reps: 1, LastReview: &old, DueDate: due},
+		{ID: 1, Phase: PhaseReview, Stability: 1, Reps: 1, LastReview: &recent, DueDate: due},
+		{ID: 2, Phase: PhaseReview, Stability: 1, Reps: 1, LastReview: &old, DueDate: due},
 	}
 	if i, _ := pickNext(cards, 10, now, p); i != 1 {
 		t.Errorf("got card %d, want the one most likely forgotten", cards[i].ID)
@@ -189,7 +189,7 @@ func TestDueReviewsLowestRFirst(t *testing.T) {
 }
 
 func TestNeverRunsDry(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	s := newSim(t, 5, p)
 	for range 200 {
 		if s.allGraduated() {
@@ -204,7 +204,7 @@ func TestNeverRunsDry(t *testing.T) {
 	early := 0
 	for range 50 {
 		_, src, _ := s.step(learner)
-		if src == sourceEarly {
+		if src == SourceEarly {
 			early++
 		}
 	}
@@ -214,26 +214,26 @@ func TestNeverRunsDry(t *testing.T) {
 }
 
 func TestEarlyReviewBarelyMovesSchedule(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	now := time.Now()
 	last := now.Add(-2 * time.Hour)
-	c := CardState{ID: 1, Phase: phaseReview, Stability: 10, Difficulty: 5, Reps: 5, LastReview: &last, DueDate: timePtr(now.Add(9 * 24 * time.Hour))}
+	c := CardState{ID: 1, Phase: PhaseReview, Stability: 10, Difficulty: 5, Reps: 5, LastReview: &last, DueDate: timePtr(now.Add(9 * 24 * time.Hour))}
 	sr := applyAnswer(&c, true, 1, now, 1, p)
 	if c.Stability != 10 {
 		t.Errorf("early review inflated S: 10 → %v", c.Stability)
 	}
-	if sr.inSession || c.Phase != phaseReview {
+	if sr.InSession || c.Phase != PhaseReview {
 		t.Error("early review should keep the card in review")
 	}
 }
 
 func TestLapseAndRelearning(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	now := time.Now()
 	last := now.Add(-20 * 24 * time.Hour)
-	c := CardState{ID: 1, Phase: phaseReview, Stability: 20, Difficulty: 5, Reps: 5, LastReview: &last}
+	c := CardState{ID: 1, Phase: PhaseReview, Stability: 20, Difficulty: 5, Reps: 5, LastReview: &last}
 	sr := applyAnswer(&c, false, 0, now, 1, p)
-	if c.Phase != phaseRelearning || !sr.inSession || c.Lapses != 1 {
+	if c.Phase != PhaseRelearning || !sr.InSession || c.Lapses != 1 {
 		t.Fatalf("lapse should send the card to relearning: %+v", c)
 	}
 	lapsed := c.Stability
@@ -246,43 +246,43 @@ func TestLapseAndRelearning(t *testing.T) {
 	// Same criterion as a new card: back to review only after κ successes.
 	for k := 1; k < p.Criterion; k++ {
 		sr = applyAnswer(&c, true, 1, now.Add(time.Duration(k)*time.Minute), int64(3+k), p)
-		if c.Phase != phaseRelearning || !sr.inSession {
+		if c.Phase != PhaseRelearning || !sr.InSession {
 			t.Fatalf("success %d/%d should stay in relearning: %+v", k, p.Criterion, c)
 		}
 	}
 	sr = applyAnswer(&c, true, 1, now.Add(20*time.Minute), 9, p)
 	s0, _ := graduationState(0, p.Difficulty)
-	if c.Phase != phaseReview || c.Stability < lapsed || c.Stability < s0 {
+	if c.Phase != PhaseReview || c.Stability < lapsed || c.Stability < s0 {
 		t.Errorf("after κ successes S must be >= lapsed %v and >= fresh %v: %+v", lapsed, s0, c)
 	}
-	if sr.intervalDays < 0.9 {
-		t.Errorf("re-validated card should be due in about a day, got %v days", sr.intervalDays)
+	if sr.IntervalDays < 0.9 {
+		t.Errorf("re-validated card should be due in about a day, got %v days", sr.IntervalDays)
 	}
 }
 
 func TestRelearningFailureResets(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	now := time.Now()
-	c := CardState{ID: 1, Phase: phaseRelearning, Step: 1, Stability: 0.04, Difficulty: 5}
+	c := CardState{ID: 1, Phase: PhaseRelearning, Step: 1, Stability: 0.04, Difficulty: 5}
 	applyAnswer(&c, false, 0, now, 1, p)
-	if c.Step != 0 || c.Phase != phaseRelearning || c.Fails != 1 {
+	if c.Step != 0 || c.Phase != PhaseRelearning || c.Fails != 1 {
 		t.Errorf("failure should reset the run: %+v", c)
 	}
 }
 
 func TestMaxIntervalCap(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	now := time.Now()
 	last := now.Add(-80 * 24 * time.Hour)
-	c := CardState{ID: 1, Phase: phaseReview, Stability: 80, Difficulty: 3, Reps: 9, LastReview: &last}
+	c := CardState{ID: 1, Phase: PhaseReview, Stability: 80, Difficulty: 3, Reps: 9, LastReview: &last}
 	sr := applyAnswer(&c, true, 1, now, 1, p)
-	if sr.intervalDays > p.MaxIntervalDays+1e-9 {
-		t.Errorf("interval %v exceeds max %v", sr.intervalDays, p.MaxIntervalDays)
+	if sr.IntervalDays > p.MaxIntervalDays+1e-9 {
+		t.Errorf("interval %v exceeds max %v", sr.IntervalDays, p.MaxIntervalDays)
 	}
 }
 
 func TestPickNextEmptyAndSingle(t *testing.T) {
-	p := defaultParams()
+	p := DefaultParams()
 	if i, _ := pickNext(nil, 0, time.Now(), p); i != -1 {
 		t.Errorf("empty deck: got %d, want -1", i)
 	}
@@ -296,15 +296,15 @@ func TestPickNextEmptyAndSingle(t *testing.T) {
 func TestCountCards(t *testing.T) {
 	now := time.Now()
 	cards := []CardState{
-		{Phase: phaseNew},
-		{Phase: phaseLearning},
-		{Phase: phaseRelearning},
-		{Phase: phaseReview, DueDate: timePtr(now.Add(-time.Hour))},
-		{Phase: phaseReview, DueDate: timePtr(now.Add(time.Hour))},
+		{Phase: PhaseNew},
+		{Phase: PhaseLearning},
+		{Phase: PhaseRelearning},
+		{Phase: PhaseReview, DueDate: timePtr(now.Add(-time.Hour))},
+		{Phase: PhaseReview, DueDate: timePtr(now.Add(time.Hour))},
 	}
-	p := defaultParams()
+	p := DefaultParams()
 	got := countCards(cards, now, p)
-	if got != (sessionCounts{New: 1, Learning: 2, Due: 1, Working: 2, WorkingMax: p.WorkingSet}) {
+	if got != (Counts{New: 1, Learning: 2, Due: 1, Working: 2, WorkingMax: p.WorkingSet}) {
 		t.Errorf("counts = %+v", got)
 	}
 }
