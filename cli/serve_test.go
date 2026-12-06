@@ -19,18 +19,7 @@ func newTestFlashServer(t *testing.T) (*httptest.Server, *flashServer) {
 		dataDir: dir,
 		dbs:     make(map[string]*DB),
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /decks", s.auth(s.handleListDecks))
-	mux.HandleFunc("GET /decks/{deck}", s.auth(s.handleShowDeck))
-	mux.HandleFunc("GET /decks/{deck}/stats", s.auth(s.handleDeckStats))
-	mux.HandleFunc("GET /decks/{deck}/content", s.auth(s.handlePullDeck))
-	mux.HandleFunc("DELETE /decks/{deck}", s.auth(s.handleDeleteDeck))
-	mux.HandleFunc("POST /decks/{deck}/push", s.auth(s.handlePush))
-	mux.HandleFunc("GET /decks/{deck}/next", s.auth(s.handleNext))
-	mux.HandleFunc("GET /decks/{deck}/total", s.auth(s.handleDeckTotal))
-	mux.HandleFunc("POST /decks/{deck}/cards/review", s.auth(s.handleReview))
-	mux.HandleFunc("POST /decks/{deck}/reset", s.auth(s.handleReset))
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(s.routes())
 	t.Cleanup(srv.Close)
 	return srv, s
 }

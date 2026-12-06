@@ -19,7 +19,7 @@
           pname = "flash";
           version = "0.1.0";
           src = ./cli;
-          vendorHash = "sha256-J1eItW24CwGUoUpqG6iRwY/xiYKX3BHlQR1GkQx3jyo=";
+          vendorHash = "sha256-4e+UHBy4w9HOIE4aqpeSh1d9YhOAE2W/t1HMCHtAnqU=";
           meta = {
             description = "Spaced-repetition flashcard CLI";
             mainProgram = "flash";
@@ -74,6 +74,8 @@
             gopls
             gotools
             scdoc
+            templ
+            tailwindcss_4
 
             androidSdk
             jdk21

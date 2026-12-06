@@ -22,6 +22,7 @@ var clif struct {
 	servePort   string
 	serveToken  string
 	serveData   string
+	serveWeb    string
 	remotePort  string
 	remoteToken string
 }
@@ -40,6 +41,7 @@ func main() {
 		"serve-port":   &clif.servePort,
 		"serve-token":  &clif.serveToken,
 		"serve-data":   &clif.serveData,
+		"serve-web":    &clif.serveWeb,
 		"remote-port":  &clif.remotePort,
 		"remote-token": &clif.remoteToken,
 	}
@@ -518,6 +520,7 @@ Flags:
   -serve-port <int>     listen port (default: 8765)
   -serve-token <str>    API auth token
   -serve-data <dir>     data directory (default: .)
+  -serve-web <bool>    browser UI on /, no auth of its own (default: false)
   -remote-port <int>    remote port (default: 443)
   -remote-token <str>   remote auth token
   -config <path>        config file (default: flash.cfg)

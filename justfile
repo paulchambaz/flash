@@ -14,6 +14,11 @@ run *ARGS:
   done
   cd cli && go run . $config "${args[@]}"
 
+# Regenerate the web UI templates and stylesheet (commit the result)
+web:
+  cd cli && templ generate
+  cd cli/web && tailwindcss -i input.css -o assets/app.css --minify
+
 # Build a debug APK
 build-android:
   cd android && ./gradlew assembleDebug ${AAPT2:+-Pandroid.aapt2FromMavenOverride=$AAPT2}

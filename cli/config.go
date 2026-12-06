@@ -24,6 +24,7 @@ type appConfig struct {
 	ServePort  int
 	ServeToken string
 	ServeData  string
+	ServeWeb   bool // browser UI at /, unauthenticated
 
 	RemotePort  int
 	RemoteToken string
@@ -49,6 +50,7 @@ type fileConfig struct {
 	ServePort  int    `toml:"serve_port"`
 	ServeToken string `toml:"serve_token"`
 	ServeData  string `toml:"serve_data"`
+	ServeWeb   *bool  `toml:"serve_web"`
 
 	RemotePort  int    `toml:"remote_port"`
 	RemoteToken string `toml:"remote_token"`
@@ -185,6 +187,9 @@ func loadConfig(deckPath string) appConfig {
 			if fc.ServeData != "" {
 				cfg.ServeData = fc.ServeData
 			}
+			if fc.ServeWeb != nil {
+				cfg.ServeWeb = *fc.ServeWeb
+			}
 			if fc.RemotePort != 0 {
 				cfg.RemotePort = fc.RemotePort
 			}
@@ -250,6 +255,11 @@ func loadConfig(deckPath string) appConfig {
 	if v := os.Getenv("FLASH_SERVE_DATA"); v != "" {
 		cfg.ServeData = v
 	}
+	if v := os.Getenv("FLASH_SERVE_WEB"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			cfg.ServeWeb = b
+		}
+	}
 	if v := os.Getenv("FLASH_REMOTE_PORT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.RemotePort = n
@@ -293,6 +303,11 @@ func loadConfig(deckPath string) appConfig {
 	}
 	if clif.serveData != "" {
 		cfg.ServeData = clif.serveData
+	}
+	if clif.serveWeb != "" {
+		if b, err := strconv.ParseBool(clif.serveWeb); err == nil {
+			cfg.ServeWeb = b
+		}
 	}
 	if clif.remotePort != "" {
 		if n, err := strconv.Atoi(clif.remotePort); err == nil {

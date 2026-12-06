@@ -36,6 +36,10 @@ server.  Remote clients connect via the *host:deck.md* syntax.
 *flash serve*
 	Start the HTTP API server.  Requires *serve_token* to be set.
 
+	With *serve_web* (or *FLASH_SERVE_WEB*, *-serve-web true*), a browser UI is
+	served at _/_. It has no authentication of its own: put it behind a
+	reverse proxy that protects everything but _/decks_ and _/activity_.
+
 # FLAGS
 
 *-db* _path_
@@ -146,6 +150,7 @@ threshold    = 0.7
 # serve_port  = 8765
 # serve_token = "change-me"
 # serve_data  = "."
+# serve_web   = false     # browser UI on /, NOT authenticated by flash
 
 # --- client remote (flash host:deck.md) ---
 # remote_port  = 8765

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -14,12 +15,14 @@ import (
 )
 
 type flashServer struct {
-	token   string
-	dataDir string
-	evalCfg evalConfig
-	params  params // default deck settings
-	mu      sync.RWMutex
-	dbs     map[string]*DB
+	token    string
+	dataDir  string
+	evalCfg  evalConfig
+	params   params // default deck settings
+	mu       sync.RWMutex
+	dbs      map[string]*DB
+	web      bool       // serve the browser UI at /
+	answerMu sync.Mutex // makes check-then-record atomic for web answers
 }
 
 type reviewRequest struct {
@@ -85,8 +88,18 @@ func runServe(cfg appConfig) error {
 		evalCfg: evalConfigFrom(cfg),
 		params:  cfg.Params,
 		dbs:     make(map[string]*DB),
+		web:     cfg.ServeWeb,
 	}
 
+	addr := fmt.Sprintf("%s:%d", cfg.ServeHost, cfg.ServePort)
+	log.Printf("flash serve on %s  data=%s", addr, dataDir)
+	if s.web {
+		log.Print("web UI enabled on / without authentication: protect all but /decks and /activity in the reverse proxy")
+	}
+	return http.ListenAndServe(addr, s.routes())
+}
+
+func (s *flashServer) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /decks", s.auth(s.handleListDecks))
 	mux.HandleFunc("GET /decks/{deck}", s.auth(s.handleShowDeck))
@@ -100,10 +113,10 @@ func runServe(cfg appConfig) error {
 	mux.HandleFunc("POST /decks/{deck}/cards/evaluate", s.auth(s.handleEvaluate))
 	mux.HandleFunc("POST /decks/{deck}/reset", s.auth(s.handleReset))
 	mux.HandleFunc("GET /activity", s.auth(s.handleActivity))
-
-	addr := fmt.Sprintf("%s:%d", cfg.ServeHost, cfg.ServePort)
-	log.Printf("flash serve on %s  data=%s", addr, dataDir)
-	return http.ListenAndServe(addr, mux)
+	if s.web {
+		s.webRoutes(mux)
+	}
+	return mux
 }
 
 func (s *flashServer) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -112,8 +125,18 @@ func (s *flashServer) auth(next http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
+		if deck := r.PathValue("deck"); deck != "" && !validDeckName(deck) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid deck name"})
+			return
+		}
 		next(w, r)
 	}
+}
+
+// validDeckName rejects names that would escape the data directory.
+func validDeckName(name string) bool {
+	return name != "" && len(name) <= 200 && !strings.HasPrefix(name, ".") &&
+		!strings.ContainsAny(name, "/\\\x00")
 }
 
 func (s *flashServer) getDB(deck string) (*DB, error) {
@@ -139,41 +162,67 @@ func (s *flashServer) getDB(deck string) (*DB, error) {
 	return db, nil
 }
 
-func (s *flashServer) handlePush(w http.ResponseWriter, r *http.Request) {
-	deck := r.PathValue("deck")
-	body, err := io.ReadAll(io.LimitReader(r.Body, 10<<20))
+const maxDeckBytes = 10 << 20
+
+// deckError is a problem with the submitted deck rather than with the server.
+type deckError struct{ error }
+
+// pushDeck validates a deck file, then stores it and syncs its cards. A file
+// that does not parse leaves the previous one untouched.
+func (s *flashServer) pushDeck(deck string, body []byte, requireCards bool) (int, error) {
+	tmp, err := os.CreateTemp(s.dataDir, ".push-*")
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "read body: " + err.Error()})
-		return
+		return 0, fmt.Errorf("write deck: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(body)
+	if err := errors.Join(err, tmp.Chmod(0o644), tmp.Close()); err != nil {
+		return 0, fmt.Errorf("write deck: %w", err)
 	}
 
-	mdPath := filepath.Join(s.dataDir, deck+".md")
-	if err := os.WriteFile(mdPath, body, 0o644); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write deck: " + err.Error()})
-		return
-	}
-
-	cards, settings, err := parseDeckFile(mdPath)
+	cards, settings, err := parseDeckFile(tmp.Name())
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "parse deck: " + err.Error()})
-		return
+		return 0, deckError{fmt.Errorf("parse deck: %w", err)}
+	}
+	if _, err := s.params.withDefaults().apply(settings); err != nil {
+		return 0, deckError{fmt.Errorf("deck settings: %w", err)}
+	}
+	if requireCards && len(cards) == 0 {
+		return 0, deckError{errors.New("no cards found in this file")}
+	}
+	if err := os.Rename(tmp.Name(), filepath.Join(s.dataDir, deck+".md")); err != nil {
+		return 0, fmt.Errorf("write deck: %w", err)
 	}
 
 	db, err := s.getDB(deck)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return 0, err
 	}
 	if err := db.syncCards(deck, cards); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return 0, err
 	}
 	if err := db.saveSettings(deck, settings); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "deck settings: " + err.Error()})
+		return 0, fmt.Errorf("deck settings: %w", err)
+	}
+	return len(cards), nil
+}
+
+func (s *flashServer) handlePush(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxDeckBytes))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "read body: " + err.Error()})
 		return
 	}
-
-	writeJSON(w, http.StatusOK, map[string]int{"synced": len(cards)})
+	n, err := s.pushDeck(r.PathValue("deck"), body, false)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.As(err, &deckError{}) {
+			status = http.StatusBadRequest
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"synced": n})
 }
 
 func (s *flashServer) handleNext(w http.ResponseWriter, r *http.Request) {
@@ -272,9 +321,7 @@ func (s *flashServer) handleShowDeck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, deckShowResponse{Total: total, Due: due, LastReview: last})
 }
 
-func (s *flashServer) handleDeleteDeck(w http.ResponseWriter, r *http.Request) {
-	deck := r.PathValue("deck")
-
+func (s *flashServer) deleteDeck(deck string) error {
 	s.mu.Lock()
 	if db, ok := s.dbs[deck]; ok {
 		_ = db.close()
@@ -282,15 +329,19 @@ func (s *flashServer) handleDeleteDeck(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
-	var errs []string
+	var errs []error
 	for _, ext := range []string{".db", ".md"} {
 		path := filepath.Join(s.dataDir, deck+ext)
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			errs = append(errs, err.Error())
+			errs = append(errs, err)
 		}
 	}
-	if len(errs) > 0 {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": strings.Join(errs, "; ")})
+	return errors.Join(errs...)
+}
+
+func (s *flashServer) handleDeleteDeck(w http.ResponseWriter, r *http.Request) {
+	if err := s.deleteDeck(r.PathValue("deck")); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
@@ -302,11 +353,10 @@ type deckListItem struct {
 	Due   int    `json:"due"`
 }
 
-func (s *flashServer) handleListDecks(w http.ResponseWriter, r *http.Request) {
+func (s *flashServer) listDecks() ([]deckListItem, error) {
 	entries, err := os.ReadDir(s.dataDir)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return nil, err
 	}
 	var items []deckListItem
 	for _, e := range entries {
@@ -323,6 +373,15 @@ func (s *flashServer) handleListDecks(w http.ResponseWriter, r *http.Request) {
 	}
 	if items == nil {
 		items = []deckListItem{}
+	}
+	return items, nil
+}
+
+func (s *flashServer) handleListDecks(w http.ResponseWriter, r *http.Request) {
+	items, err := s.listDecks()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
 	}
 	writeJSON(w, http.StatusOK, items)
 }
@@ -483,11 +542,10 @@ func computeActivity(reviews []ReviewEntry, days int) []DayActivity {
 	return out
 }
 
-func (s *flashServer) handleActivity(w http.ResponseWriter, r *http.Request) {
+func (s *flashServer) activity() ([]DayActivity, error) {
 	entries, err := os.ReadDir(s.dataDir)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return nil, err
 	}
 	var all []ReviewEntry
 	for _, e := range entries {
@@ -505,7 +563,16 @@ func (s *flashServer) handleActivity(w http.ResponseWriter, r *http.Request) {
 		}
 		all = append(all, rr...)
 	}
-	writeJSON(w, http.StatusOK, computeActivity(all, 378))
+	return computeActivity(all, 378), nil
+}
+
+func (s *flashServer) handleActivity(w http.ResponseWriter, r *http.Request) {
+	days, err := s.activity()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, days)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
