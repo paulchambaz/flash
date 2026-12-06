@@ -167,7 +167,7 @@ func TestEvaluateIncorrectLowAccuracy(t *testing.T) {
 		Threshold: 0.7,
 	}
 	ev := NewEvaluator(cfg)
-	result, err := ev.Grade(context.Background(), "Concept", "**mot clé**", "mot clé")
+	result, err := ev.Grade(context.Background(), "Concept", "**mot clé**", "le mot clé est ici")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,5 +202,13 @@ func TestEvaluateOllamaMalformedJSON(t *testing.T) {
 	_, err := ev.Grade(context.Background(), "Concept", "Reference", "Answer")
 	if err == nil {
 		t.Error("expected error on malformed inner JSON")
+	}
+}
+
+func TestGradeIdenticalLettersSkipsLLM(t *testing.T) {
+	ev := NewEvaluator(EvalConfig{OllamaURL: "http://127.0.0.1:1", Threshold: 0.8})
+	r, err := ev.Grade(context.Background(), "Concept", "**Amo, amas** : j'aime", "amo amas j aime")
+	if err != nil || !r.Correct {
+		t.Fatalf("want accepted without LLM, got %+v, %v", r, err)
 	}
 }

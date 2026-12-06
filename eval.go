@@ -52,6 +52,10 @@ func NewEvaluator(cfg EvalConfig) *Evaluator {
 }
 
 func (e *Evaluator) Grade(ctx context.Context, concept, referenceMD, userAnswer string) (EvalResult, error) {
+	if sameLetters(stripBold(referenceMD), userAnswer) {
+		return EvalResult{KeywordsScore: 1, Accuracy: 1, Correct: true}, nil
+	}
+
 	ks := keywordsScore(referenceMD, userAnswer)
 
 	start := time.Now()
@@ -85,6 +89,20 @@ func keywordsScore(referenceMD, userAnswer string) float64 {
 		}
 	}
 	return min
+}
+
+var lettersRe = regexp.MustCompile(`[^a-z ]+`)
+
+// sameLetters reports whether both texts are identical once reduced to [a-z ].
+func sameLetters(a, b string) bool {
+	return reduceLetters(a) != "" && reduceLetters(a) == reduceLetters(b)
+}
+
+func reduceLetters(s string) string {
+	s = strings.ToLower(s)
+	t := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)))
+	s, _, _ = transform.String(t, s)
+	return strings.Join(strings.Fields(lettersRe.ReplaceAllString(s, " ")), " ")
 }
 
 func stripBold(md string) string {
