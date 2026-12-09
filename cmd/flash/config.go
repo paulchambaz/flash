@@ -77,7 +77,7 @@ func xdgConfigHome() string {
 func loadConfig(deckPath string) appConfig {
 	// 1. Defaults
 	cfg := appConfig{
-		Model:      "qwen3:4b-instruct-2507-q4_K_M",
+		Model:      "d3:4b",
 		Threshold:  0.7,
 		Params:     flash.DefaultParams(),
 		ServeHost:  "0.0.0.0",

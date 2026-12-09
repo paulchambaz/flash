@@ -514,7 +514,7 @@ Flags:
   -ollama-url <url>     Ollama API endpoint
   -ollama-user <str>    HTTP basic auth username
   -ollama-pass <str>    HTTP basic auth password
-  -model <name>         model name (default: qwen3:4b-...)
+  -model <name>         model name (default: d3:4b)
   -threshold <0-1>      keyword match threshold (default: 0.7)
   -db <path>            SQLite path (default: ~/.local/share/flash/<deck>.db)
   -serve-host <addr>    bind address (default: 0.0.0.0)

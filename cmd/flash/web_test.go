@@ -26,7 +26,7 @@ func newTestWebServer(t *testing.T) (srv *httptest.Server, s *flashServer, down 
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		fmt.Fprint(w, `{"message":{"content":"{\"accuracy\":1}"}}`)
+		fmt.Fprint(w, `{"answers":{"same":{"type":"noul","noul":1}}}`)
 	}))
 	t.Cleanup(ollama.Close)
 

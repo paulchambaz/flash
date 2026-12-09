@@ -130,10 +130,10 @@ Settings are resolved in this order (later overrides earlier):
 ## Config file (flash.cfg)
 
 ```
-ollama_url   = "http://localhost:11434/api/chat"
+ollama_url   = "http://localhost:11434/v1/systemone"
 ollama_user  = ""
 ollama_pass  = ""
-ollama_model = "qwen3:4b"
+ollama_model = "d3:4b"
 threshold    = 0.7
 
 # default deck settings (see DECK SETTINGS)

@@ -127,9 +127,8 @@ func TestKeywordsScoreMinimum(t *testing.T) {
 func ollamaTestServer(t *testing.T, accuracy float64) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		inner, _ := json.Marshal(map[string]float64{"accuracy": accuracy})
 		resp := map[string]any{
-			"message": map[string]string{"content": string(inner)},
+			"answers": map[string]any{"same": map[string]any{"type": "noul", "noul": accuracy}},
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(resp)
@@ -193,7 +192,7 @@ func TestEvaluateOllamaError(t *testing.T) {
 func TestEvaluateOllamaMalformedJSON(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"message": {"content": "not-json"}}`))
+		w.Write([]byte(`{"answers": {}}`))
 	}))
 	defer srv.Close()
 
@@ -201,7 +200,7 @@ func TestEvaluateOllamaMalformedJSON(t *testing.T) {
 	ev := NewEvaluator(cfg)
 	_, err := ev.Grade(context.Background(), "Concept", "Reference", "Answer")
 	if err == nil {
-		t.Error("expected error on malformed inner JSON")
+		t.Error("expected error when the answer is missing")
 	}
 }
 

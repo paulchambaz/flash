@@ -167,32 +167,31 @@ func levenshteinSim(a, b []rune) float64 {
 	return 1.0 - float64(prev[lb])/float64(maxLen)
 }
 
-var llmSystemPrompt = "You evaluate the MEANING of a student's answer to a flashcard, " +
-	"compared to a reference answer. Respond with 'accuracy', a score " +
-	"between 0 and 1: 1 = fully correct, 0.5 = partial or imprecise, " +
-	"0 = wrong or off-topic. Tolerate spelling mistakes, ignore style and length."
-
-var llmJSONSchema = map[string]any{
-	"type": "object",
-	"properties": map[string]any{
-		"accuracy": map[string]any{"type": "number", "minimum": 0, "maximum": 1},
+// llmQuestion is asked of a decision model (d3): the probability of "true" is
+// the accuracy of the answer.
+var llmQuestion = map[string]any{
+	"same": map[string]any{
+		"type": "noul",
+		"instructions": "The state holds a flashcard concept, its reference answer and a student's answer. " +
+			"Does the student's answer mean the same as the reference answer? " +
+			"Tolerate spelling mistakes, ignore style and length.",
+		"criteria": map[string]string{
+			"true":  "The student's answer means the same as the reference answer.",
+			"false": "The student's answer is wrong, off-topic or says something different.",
+		},
 	},
-	"required": []string{"accuracy"},
 }
 
+// llmAccuracy asks the decision model at OllamaURL (POST /v1/systemone) how
+// likely the answer is correct, as a probability between 0 and 1.
 func (e *Evaluator) llmAccuracy(ctx context.Context, concept, referencePlain, userAnswer string) (float64, error) {
 	payload := map[string]any{
 		"model": e.cfg.Model,
-		"messages": []map[string]string{
-			{"role": "system", "content": llmSystemPrompt},
-			{"role": "user", "content": fmt.Sprintf(
-				"Concept: %s\nReference: %s\nStudent answer: %s",
-				concept, referencePlain, userAnswer,
-			)},
-		},
-		"format":  llmJSONSchema,
-		"options": map[string]any{"num_ctx": 512, "temperature": 0.1},
-		"stream":  false,
+		"state": fmt.Sprintf(
+			"Concept: %s\nReference: %s\nStudent answer: %s",
+			concept, referencePlain, userAnswer,
+		),
+		"questions": llmQuestion,
 	}
 
 	body, err := json.Marshal(payload)
@@ -218,22 +217,19 @@ func (e *Evaluator) llmAccuracy(ctx context.Context, concept, referencePlain, us
 	}
 
 	var apiResp struct {
-		Message struct {
-			Content string `json:"content"`
-		} `json:"message"`
+		Answers map[string]struct {
+			Noul *float64 `json:"noul"`
+		} `json:"answers"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
 		return 0, fmt.Errorf("decode response: %w", err)
 	}
-
-	var result struct {
-		Accuracy float64 `json:"accuracy"`
-	}
-	if err := json.Unmarshal([]byte(apiResp.Message.Content), &result); err != nil {
-		return 0, fmt.Errorf("decode accuracy: %w", err)
+	same, ok := apiResp.Answers["same"]
+	if !ok || same.Noul == nil {
+		return 0, fmt.Errorf("decode accuracy: no answer for the question")
 	}
 
-	return max(0.0, min(1.0, result.Accuracy)), nil
+	return max(0.0, min(1.0, *same.Noul)), nil
 }
 
 // Threshold is the score a keyword needs to count as found.
