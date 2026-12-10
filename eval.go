@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -216,17 +217,18 @@ func (e *Evaluator) llmAccuracy(ctx context.Context, concept, referencePlain, us
 		return 0, fmt.Errorf("ollama status %d", resp.StatusCode)
 	}
 
+	raw, _ := io.ReadAll(resp.Body)
 	var apiResp struct {
 		Answers map[string]struct {
 			Noul *float64 `json:"noul"`
 		} `json:"answers"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&apiResp); err != nil {
+	if err := json.Unmarshal(raw, &apiResp); err != nil {
 		return 0, fmt.Errorf("decode response: %w", err)
 	}
 	same, ok := apiResp.Answers["same"]
 	if !ok || same.Noul == nil {
-		return 0, fmt.Errorf("decode accuracy: no answer for the question")
+		return 0, fmt.Errorf("decode accuracy: no answer for the question in %.200s", raw)
 	}
 
 	return max(0.0, min(1.0, *same.Noul)), nil
